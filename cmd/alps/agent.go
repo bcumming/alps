@@ -1,0 +1,217 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"os/signal"
+	"syscall"
+
+	"github.com/creack/pty"
+	gssh "github.com/gliderlabs/ssh"
+	"github.com/pkg/sftp"
+	"github.com/spf13/pflag"
+	"golang.org/x/crypto/ssh"
+)
+
+func cmdAgent(args []string) error {
+	fs := pflag.NewFlagSet("alps agent", pflag.ExitOnError)
+	sessionPath := fs.StringP("session", "s", "", "agent session file written by 'alps connect' (required)")
+	keep := fs.Bool("keep-session-file", false, "do not delete the session file after reading it")
+	verbose := fs.BoolP("verbose", "v", false, "print the tailnet backend's log")
+	fs.Parse(args)
+	if *sessionPath == "" {
+		return errors.New("agent: --session is required")
+	}
+
+	var sess agentSession
+	if err := readPrivate(*sessionPath, &sess); err != nil {
+		return err
+	}
+	// The file holds the auth key, so it should not outlive its one use.
+	if !*keep {
+		if err := os.Remove(*sessionPath); err != nil {
+			return err
+		}
+	}
+	hostKey, err := ssh.ParsePrivateKey([]byte(sess.HostPrivateKey))
+	if err != nil {
+		return fmt.Errorf("host key: %w", err)
+	}
+	clientKey, _, _, _, err := ssh.ParseAuthorizedKey([]byte(sess.ClientPublicKey))
+	if err != nil {
+		return fmt.Errorf("client key: %w", err)
+	}
+
+	// The node's identity is used for this run only: keep it on node-local
+	// storage and remove it at exit.
+	stateDir, err := os.MkdirTemp("", "alps-agent-")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(stateDir)
+
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+
+	ts, err := joinTailnet(ctx, tailnetOptions{
+		hostname:  sess.Hostname,
+		dir:       stateDir,
+		authKey:   sess.AuthKey,
+		ephemeral: true,
+		verbose:   *verbose,
+	})
+	if err != nil {
+		return err
+	}
+	defer leaveTailnet(ts)
+
+	ln, err := ts.Listen("tcp", ":"+sessionPort)
+	if err != nil {
+		return err
+	}
+	srv := newAgentServer(hostKey, clientKey)
+	go func() {
+		<-ctx.Done()
+		srv.Close()
+	}()
+
+	node, _ := os.Hostname()
+	ip4, _ := ts.TailscaleIPs()
+	fmt.Printf("alps agent: %s is on the tailnet as %s (%s)\n", node, sess.Hostname, ip4)
+
+	if err := srv.Serve(ln); err != nil && !errors.Is(err, gssh.ErrServerClosed) {
+		return err
+	}
+	fmt.Println("alps agent: stopped")
+	return nil
+}
+
+// newAgentServer returns the agent's ssh server: it presents hostKey and lets
+// in only the holder of clientKey.
+func newAgentServer(hostKey ssh.Signer, clientKey ssh.PublicKey) *gssh.Server {
+	return &gssh.Server{
+		Handler:     serveSession,
+		HostSigners: []gssh.Signer{hostKey},
+		PublicKeyHandler: func(_ gssh.Context, key gssh.PublicKey) bool {
+			return gssh.KeysEqual(key, clientKey)
+		},
+		// Let the client reach ports on this node, such as a web server.
+		LocalPortForwardingCallback: func(gssh.Context, string, uint32) bool { return true },
+		ChannelHandlers: map[string]gssh.ChannelHandler{
+			"session":      gssh.DefaultSessionHandler,
+			"direct-tcpip": gssh.DirectTCPIPHandler,
+		},
+		// File transfer for scp and sftp.
+		SubsystemHandlers: map[string]gssh.SubsystemHandler{
+			"sftp": serveSFTP,
+		},
+	}
+}
+
+// serveSFTP serves the files of the user the agent runs as.
+func serveSFTP(s gssh.Session) {
+	srv, err := sftp.NewServer(s)
+	if err != nil {
+		fmt.Fprintf(s.Stderr(), "alps agent: %v\n", err)
+		s.Exit(1)
+		return
+	}
+	defer srv.Close()
+	if err := srv.Serve(); err != nil && !errors.Is(err, io.EOF) {
+		s.Exit(1)
+		return
+	}
+	s.Exit(0)
+}
+
+// serveSession runs the user's shell, or one command, for a client.
+func serveSession(s gssh.Session) {
+	shell := os.Getenv("SHELL")
+	if shell == "" {
+		shell = "/bin/bash"
+	}
+	var cmd *exec.Cmd
+	if raw := s.RawCommand(); raw != "" {
+		cmd = exec.Command(shell, "-c", raw)
+	} else {
+		cmd = exec.Command(shell, "-l")
+	}
+	// Start from the agent's own environment, so the session sees what the
+	// job sees, including the SLURM_* variables.
+	cmd.Env = append(os.Environ(), s.Environ()...)
+
+	ptyReq, winCh, isPty := s.Pty()
+	var err error
+	if isPty {
+		err = runWithPty(s, cmd, ptyReq, winCh)
+	} else {
+		err = runWithPipes(s, cmd)
+	}
+
+	var exitErr *exec.ExitError
+	switch {
+	case err == nil:
+		s.Exit(0)
+	case errors.As(err, &exitErr) && exitErr.ExitCode() >= 0:
+		s.Exit(exitErr.ExitCode())
+	default:
+		fmt.Fprintf(s.Stderr(), "alps agent: %v\n", err)
+		s.Exit(255)
+	}
+}
+
+func runWithPty(s gssh.Session, cmd *exec.Cmd, req gssh.Pty, winCh <-chan gssh.Window) error {
+	cmd.Env = append(cmd.Env, "TERM="+req.Term)
+	f, err := pty.StartWithSize(cmd, &pty.Winsize{
+		Rows: uint16(req.Window.Height),
+		Cols: uint16(req.Window.Width),
+	})
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+
+	go func() {
+		for win := range winCh {
+			pty.Setsize(f, &pty.Winsize{Rows: uint16(win.Height), Cols: uint16(win.Width)})
+		}
+	}()
+	// When the client goes away, close the terminal so the shell gets a hangup.
+	go func() {
+		<-s.Context().Done()
+		f.Close()
+	}()
+	go io.Copy(f, s)
+	io.Copy(s, f) // ends when the shell exits and the terminal closes
+	return cmd.Wait()
+}
+
+func runWithPipes(s gssh.Session, cmd *exec.Cmd) error {
+	stdin, err := cmd.StdinPipe()
+	if err != nil {
+		return err
+	}
+	cmd.Stdout = s
+	cmd.Stderr = s.Stderr()
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	go func() {
+		io.Copy(stdin, s)
+		stdin.Close()
+	}()
+	done := make(chan struct{})
+	defer close(done)
+	go func() {
+		select {
+		case <-s.Context().Done():
+			cmd.Process.Kill()
+		case <-done:
+		}
+	}()
+	return cmd.Wait()
+}
