@@ -127,3 +127,15 @@ func TestDamagedRecord(t *testing.T) {
 		}
 	}
 }
+
+func TestFormatRemaining(t *testing.T) {
+	for d, want := range map[time.Duration]string{
+		21 * time.Minute:  "21min",
+		125 * time.Minute: "2h05min",
+		20 * time.Second:  "0min",
+	} {
+		if got := formatRemaining(d); got != want {
+			t.Errorf("formatRemaining(%v) = %q, want %q", d, got, want)
+		}
+	}
+}

@@ -35,18 +35,18 @@ func (n *fakeNode) dial(ctx context.Context, name string) (net.Conn, error) {
 	return ours, nil
 }
 
-type sharedTest struct {
-	client *sharedClient
-	server *sharedServer
+type tailnetTest struct {
+	client *tailnetClient
+	server *tailnetServer
 	starts atomic.Int32
 	joins  atomic.Int32
 	nodes  chan *fakeNode
 	done   chan struct{} // closed when the last process has ended
 }
 
-// newSharedTest returns a client that starts a server in this process instead
+// newTailnetTest returns a client that starts a server in this process instead
 // of 'alps tailnet'. join runs before the server has joined.
-func newSharedTest(t *testing.T, idle time.Duration, join func(ctx context.Context, login func(string)) error) *sharedTest {
+func newTailnetTest(t *testing.T, idle time.Duration, join func(ctx context.Context, login func(string)) error) *tailnetTest {
 	t.Helper()
 	// Not t.TempDir: the path of a socket must be short.
 	dir, err := os.MkdirTemp("/tmp", "alps")
@@ -55,14 +55,14 @@ func newSharedTest(t *testing.T, idle time.Duration, join func(ctx context.Conte
 	}
 	t.Cleanup(func() { os.RemoveAll(dir) })
 	ctx, cancel := context.WithCancel(context.Background())
-	st := &sharedTest{nodes: make(chan *fakeNode, 10)}
-	st.client = &sharedClient{socket: filepath.Join(dir, "s"), start: func() error {
+	st := &tailnetTest{nodes: make(chan *fakeNode, 10)}
+	st.client = &tailnetClient{socket: filepath.Join(dir, "s"), start: func() error {
 		ln, err := net.Listen("unix", st.client.socket)
 		if err != nil {
 			return err
 		}
 		st.starts.Add(1)
-		st.server = &sharedServer{idle: idle, join: func(ctx context.Context, _ string, login func(string)) (tailnetNode, error) {
+		st.server = &tailnetServer{idle: idle, join: func(ctx context.Context, _ string, login func(string)) (tailnetNode, error) {
 			st.joins.Add(1)
 			if join != nil {
 				if err := join(ctx, login); err != nil {
@@ -86,7 +86,7 @@ func newSharedTest(t *testing.T, idle time.Duration, join func(ctx context.Conte
 	return st
 }
 
-func (st *sharedTest) waitEnd(t *testing.T) {
+func (st *tailnetTest) waitEnd(t *testing.T) {
 	t.Helper()
 	select {
 	case <-st.done:
@@ -111,8 +111,8 @@ func echo(conn net.Conn, text string) error {
 	return nil
 }
 
-func TestSharedConnections(t *testing.T) {
-	st := newSharedTest(t, time.Minute, nil)
+func TestTailnetConnections(t *testing.T) {
+	st := newTailnetTest(t, time.Minute, nil)
 	ctx := context.Background()
 	for name, want := range map[string]bool{"up": true, "down": false} {
 		if online, err := st.client.online(ctx, name); err != nil || online != want {
@@ -156,8 +156,8 @@ func TestSharedConnections(t *testing.T) {
 	}
 }
 
-func TestSharedIdle(t *testing.T) {
-	st := newSharedTest(t, 100*time.Millisecond, nil)
+func TestTailnetIdle(t *testing.T) {
+	st := newTailnetTest(t, 100*time.Millisecond, nil)
 	ctx := context.Background()
 	conn, err := st.client.dial(ctx, "up", time.Second)
 	if err != nil {
@@ -184,9 +184,9 @@ func TestSharedIdle(t *testing.T) {
 	}
 }
 
-func TestSharedLogin(t *testing.T) {
+func TestTailnetLogin(t *testing.T) {
 	loggedIn := make(chan struct{})
-	st := newSharedTest(t, 200*time.Millisecond, func(ctx context.Context, login func(string)) error {
+	st := newTailnetTest(t, 200*time.Millisecond, func(ctx context.Context, login func(string)) error {
 		login("https://login.example/1")
 		select {
 		case <-loggedIn:
@@ -218,10 +218,10 @@ func TestSharedLogin(t *testing.T) {
 	st.waitEnd(t)
 }
 
-// TestSharedLoginAbandoned checks that the process does not wait forever for a
+// TestTailnetLoginAbandoned checks that the process does not wait forever for a
 // login that nobody wants any more.
-func TestSharedLoginAbandoned(t *testing.T) {
-	st := newSharedTest(t, 100*time.Millisecond, func(ctx context.Context, login func(string)) error {
+func TestTailnetLoginAbandoned(t *testing.T) {
+	st := newTailnetTest(t, 100*time.Millisecond, func(ctx context.Context, login func(string)) error {
 		login("https://login.example/1")
 		<-ctx.Done()
 		return ctx.Err()
@@ -232,15 +232,15 @@ func TestSharedLoginAbandoned(t *testing.T) {
 	st.waitEnd(t)
 }
 
-// TestSharedJoinLimit checks that a request does not wait forever for a machine
+// TestTailnetJoinLimit checks that a request does not wait forever for a machine
 // that cannot join, but does wait for the user to log in.
-func TestSharedJoinLimit(t *testing.T) {
+func TestTailnetJoinLimit(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	const limit = 50 * time.Millisecond
 
 	network := make(chan struct{})
-	st := newSharedTest(t, time.Minute, func(context.Context, func(string)) error { <-network; return nil })
+	st := newTailnetTest(t, time.Minute, func(context.Context, func(string)) error { <-network; return nil })
 	if _, err := st.client.dial(ctx, "up", limit); err == nil || !strings.Contains(err.Error(), "check its network") {
 		t.Errorf("dial without a network: %v", err)
 	}
@@ -252,7 +252,7 @@ func TestSharedJoinLimit(t *testing.T) {
 		conn.Close()
 	}
 
-	st = newSharedTest(t, time.Minute, func(_ context.Context, login func(string)) error {
+	st = newTailnetTest(t, time.Minute, func(_ context.Context, login func(string)) error {
 		login("https://login.example/1")
 		time.Sleep(4 * limit)
 		return nil
@@ -264,9 +264,9 @@ func TestSharedJoinLimit(t *testing.T) {
 	}
 }
 
-func TestSharedErrors(t *testing.T) {
+func TestTailnetErrors(t *testing.T) {
 	fail := true
-	st := newSharedTest(t, time.Minute, func(context.Context, func(string)) error {
+	st := newTailnetTest(t, time.Minute, func(context.Context, func(string)) error {
 		if fail {
 			return errors.New("no network")
 		}
@@ -280,7 +280,7 @@ func TestSharedErrors(t *testing.T) {
 	if err := st.client.join(ctx, ""); err != nil {
 		t.Errorf("join after a failure: %v", err)
 	}
-	if _, _, err := st.client.call(ctx, sharedRequest{Op: "nonsense"}); err == nil || !strings.Contains(err.Error(), "unknown request") {
+	if _, _, err := st.client.call(ctx, tailnetRequest{Op: "nonsense"}); err == nil || !strings.Contains(err.Error(), "unknown request") {
 		t.Errorf("unknown request: %v", err)
 	}
 
@@ -289,7 +289,7 @@ func TestSharedErrors(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := st.client.call(ctx, sharedRequest{Op: "stop"}); err != nil {
+	if _, _, err := st.client.call(ctx, tailnetRequest{Op: "stop"}); err != nil {
 		t.Errorf("stop: %v", err)
 	}
 	st.waitEnd(t)

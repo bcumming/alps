@@ -74,7 +74,7 @@ func cmdConnect(args []string) error {
 	// Join the tailnet before submitting: a first run needs a browser login,
 	// and that should not happen while a job waits.
 	progress("joining the tailnet")
-	tailnet := newSharedClient()
+	tailnet := newTailnetClient()
 	if err := tailnet.join(ctx, clientAuthKey); err != nil {
 		return err
 	}

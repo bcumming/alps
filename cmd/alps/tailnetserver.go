@@ -11,9 +11,7 @@ import (
 	"log"
 	"net"
 	"os"
-	"os/exec"
 	"os/signal"
-	"path/filepath"
 	"runtime/debug"
 	"sync"
 	"syscall"
@@ -25,38 +23,14 @@ import (
 // commands share one background process, 'alps tailnet', which holds the
 // tailnet node. The first command that needs it starts it, and it exits when
 // it has not been used for a while.
-//
-// A command connects to the process through a unix socket, one connection for
-// each request. The request is one line of JSON. The answer is one or more
-// lines of JSON, of which the last has Done or Error set. After the answer to
-// a dial request, the connection carries the data.
+// See tailnetRequest for how they talk to it.
 
-// sharedIdle is how long the process stays when nothing uses it.
-const sharedIdle = 10 * time.Minute
+// tailnetIdle is how long the process stays when nothing uses it.
+const tailnetIdle = 10 * time.Minute
 
 // joinLimit is how long a request waits until this machine has joined the
 // tailnet, if it does not say. It does not include the time for a login.
 const joinLimit = time.Minute
-
-type sharedRequest struct {
-	Op      string        `json:"op"`                 // join, online, dial or stop
-	Name    string        `json:"name,omitempty"`     // online, dial: the node
-	Wait    time.Duration `json:"wait,omitempty"`     // how long to wait for this machine to join, and then for the node
-	AuthKey string        `json:"auth_key,omitempty"` // join: instead of a browser login
-}
-
-type sharedReply struct {
-	Login  string `json:"login,omitempty"`  // the user must log in at this URL
-	Online bool   `json:"online,omitempty"` // the answer to online
-	Done   bool   `json:"done,omitempty"`
-	Error  string `json:"error,omitempty"`
-}
-
-func sharedSocketPath() string { return filepath.Join(stateDir(), "tailnet.sock") }
-func sharedLockPath() string   { return filepath.Join(stateDir(), "tailnet.lock") }
-func sharedLogPath() string    { return filepath.Join(stateDir(), "tailnet.log") }
-
-// The process.
 
 // tailnetNode is this machine's node on the tailnet.
 type tailnetNode interface {
@@ -67,7 +41,7 @@ type tailnetNode interface {
 	Close() error
 }
 
-type sharedServer struct {
+type tailnetServer struct {
 	// join joins the tailnet. It calls login with a URL if the user must log
 	// in there.
 	join func(ctx context.Context, authKey string, login func(url string)) (tailnetNode, error)
@@ -96,7 +70,7 @@ type joinAttempt struct {
 
 // serve answers requests until nothing has used the server for a while, or
 // ctx ends, or a request tells it to stop.
-func (s *sharedServer) serve(ctx context.Context, ln net.Listener) {
+func (s *tailnetServer) serve(ctx context.Context, ln net.Listener) {
 	s.ctx, s.cancel = context.WithCancel(ctx)
 	defer s.cancel()
 	s.ln = ln
@@ -144,7 +118,7 @@ func (s *sharedServer) serve(ctx context.Context, ln net.Listener) {
 	}
 }
 
-func (s *sharedServer) stopIfIdle() {
+func (s *tailnetServer) stopIfIdle() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.active == 0 {
@@ -156,7 +130,7 @@ func (s *sharedServer) stopIfIdle() {
 // node returns the tailnet node, and joins the tailnet first if needed. It
 // waits for that at most the given time, unless the user has to log in. The
 // attempt goes on for later requests.
-func (s *sharedServer) node(ctx context.Context, authKey string, limit time.Duration, login func(url string)) (tailnetNode, error) {
+func (s *tailnetServer) node(ctx context.Context, authKey string, limit time.Duration, login func(url string)) (tailnetNode, error) {
 	s.mu.Lock()
 	a := s.joined
 	if a == nil {
@@ -208,7 +182,7 @@ func (s *sharedServer) node(ctx context.Context, authKey string, limit time.Dura
 	}
 }
 
-func (s *sharedServer) handle(conn net.Conn) {
+func (s *tailnetServer) handle(conn net.Conn) {
 	defer conn.Close()
 	ctx, cancel := context.WithCancel(s.ctx)
 	defer cancel()
@@ -224,14 +198,14 @@ func (s *sharedServer) handle(conn net.Conn) {
 		return
 	}
 	conn.SetReadDeadline(time.Time{})
-	var req sharedRequest
+	var req tailnetRequest
 	if err := json.Unmarshal(line, &req); err != nil {
-		out.Encode(sharedReply{Error: "invalid request: " + err.Error()})
+		out.Encode(tailnetReply{Error: "invalid request: " + err.Error()})
 		return
 	}
 	if req.Op == "stop" {
 		s.cancel()
-		out.Encode(sharedReply{Done: true})
+		out.Encode(tailnetReply{Done: true})
 		return
 	}
 
@@ -245,27 +219,27 @@ func (s *sharedServer) handle(conn net.Conn) {
 		}
 	}()
 
-	node, err := s.node(ctx, req.AuthKey, cmp.Or(req.Wait, joinLimit), func(url string) { out.Encode(sharedReply{Login: url}) })
+	node, err := s.node(ctx, req.AuthKey, cmp.Or(req.Wait, joinLimit), func(url string) { out.Encode(tailnetReply{Login: url}) })
 	if err != nil {
-		out.Encode(sharedReply{Error: err.Error()})
+		out.Encode(tailnetReply{Error: err.Error()})
 		return
 	}
 	switch req.Op {
 	case "join":
-		out.Encode(sharedReply{Done: true})
+		out.Encode(tailnetReply{Done: true})
 	case "online":
 		online, err := node.online(ctx, req.Name)
 		if err != nil {
-			out.Encode(sharedReply{Error: err.Error()})
+			out.Encode(tailnetReply{Error: err.Error()})
 			return
 		}
-		out.Encode(sharedReply{Done: true, Online: online})
+		out.Encode(tailnetReply{Done: true, Online: online})
 	case "dial":
 		dialCtx, stop := context.WithTimeout(ctx, req.Wait)
 		peer, err := node.dial(dialCtx, req.Name)
 		stop()
 		if err != nil {
-			out.Encode(sharedReply{Error: err.Error()})
+			out.Encode(tailnetReply{Error: err.Error()})
 			return
 		}
 		defer peer.Close()
@@ -273,12 +247,12 @@ func (s *sharedServer) handle(conn net.Conn) {
 		conn.SetReadDeadline(time.Now())
 		<-watching
 		conn.SetReadDeadline(time.Time{})
-		if ctx.Err() != nil || out.Encode(sharedReply{Done: true}) != nil {
+		if ctx.Err() != nil || out.Encode(tailnetReply{Done: true}) != nil {
 			return
 		}
 		splice(ctx, peer, peer, conn, in)
 	default:
-		out.Encode(sharedReply{Error: fmt.Sprintf("unknown request %q", req.Op)})
+		out.Encode(tailnetReply{Error: fmt.Sprintf("unknown request %q", req.Op)})
 	}
 }
 
@@ -299,15 +273,15 @@ func cmdTailnet(args []string) error {
 connects this machine to the tailnet for all other alps commands. they start it
 in the background when they need it, and it exits when it is not used for %v.
 run it yourself with --verbose to look for a problem.
-`, sharedIdle))
+`, tailnetIdle))
 	verbose := fs.BoolP("verbose", "v", false, "print the tailnet backend's log")
 	stop := fs.Bool("stop", false, "stop the running process; this closes all connections to sessions")
-	background := fs.Bool("background", false, "write to "+sharedLogPath()+" (used by alps itself)")
+	background := fs.Bool("background", false, "write to "+tailnetLogPath()+" (used by alps itself)")
 	if err := fs.parse(args); err != nil {
 		return err
 	}
 	if *stop {
-		return stopShared()
+		return stopTailnet()
 	}
 
 	if err := os.MkdirAll(stateDir(), 0o700); err != nil {
@@ -315,7 +289,7 @@ run it yourself with --verbose to look for a problem.
 	}
 	// The lock is held until the process ends, and so until the tailnet node
 	// is closed.
-	lock, err := os.OpenFile(sharedLockPath(), os.O_CREATE|os.O_RDWR, 0o600)
+	lock, err := os.OpenFile(tailnetLockPath(), os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {
 		return err
 	}
@@ -324,7 +298,7 @@ run it yourself with --verbose to look for a problem.
 		return errors.New("'alps tailnet' is running already; end it with 'alps tailnet --stop'")
 	}
 	if *background {
-		f, err := os.OpenFile(sharedLogPath(), os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
+		f, err := os.OpenFile(tailnetLogPath(), os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
 		if err != nil {
 			return err
 		}
@@ -332,19 +306,19 @@ run it yourself with --verbose to look for a problem.
 		log.SetOutput(f)
 		debug.SetCrashOutput(f, debug.CrashOptions{})
 	}
-	err = runShared(*verbose)
+	err = serveTailnet(*verbose)
 	if err != nil {
 		log.Print(err)
 	}
 	return err
 }
 
-func runShared(verbose bool) error {
+func serveTailnet(verbose bool) error {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 	// With the lock held, a socket that exists was left by a process that was
 	// killed.
-	path := sharedSocketPath()
+	path := tailnetSocketPath()
 	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
@@ -357,8 +331,8 @@ func runShared(verbose bool) error {
 		return err
 	}
 	log.Printf("started, process %d", os.Getpid())
-	s := &sharedServer{
-		idle: sharedIdle,
+	s := &tailnetServer{
+		idle: tailnetIdle,
 		join: func(ctx context.Context, authKey string, login func(string)) (tailnetNode, error) {
 			machine, _ := os.Hostname()
 			ts, err := joinTailnet(ctx, tailnetOptions{
@@ -373,179 +347,10 @@ func runShared(verbose bool) error {
 				return nil, err
 			}
 			log.Print("joined the tailnet")
-			return tsNode{ts}, nil
+			return tsnetNode{ts}, nil
 		},
 	}
 	s.serve(ctx, ln)
 	log.Print("stopped")
-	return nil
-}
-
-// The commands.
-
-// sharedClient sends requests to the shared process.
-type sharedClient struct {
-	socket string
-	start  func() error // starts the process
-}
-
-func newSharedClient() *sharedClient {
-	return &sharedClient{socket: sharedSocketPath(), start: startShared}
-}
-
-// startShared starts the process in the background. If one is running, the new
-// one exits.
-func startShared() error {
-	self, err := os.Executable()
-	if err != nil {
-		return err
-	}
-	cmd := exec.Command(self, "tailnet", "--background")
-	cmd.Dir = "/"
-	// A session of its own, so that it does not end with the terminal. Its
-	// standard streams are /dev/null: ssh waits until those of 'alps proxy'
-	// are closed.
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
-	if err := cmd.Start(); err != nil {
-		return err
-	}
-	go cmd.Wait()
-	return nil
-}
-
-// errNoAnswer is returned if the process closed the connection without an
-// answer, which it does if it was about to exit.
-var errNoAnswer = errors.New("the connection was closed")
-
-// call sends a request and waits for the answer. It starts the process if it
-// is not running. The caller closes the connection.
-func (c *sharedClient) call(ctx context.Context, req sharedRequest) (*sharedConn, sharedReply, error) {
-	const (
-		startTimeout  = 20 * time.Second
-		startInterval = 2 * time.Second
-	)
-	begin := time.Now()
-	var started time.Time
-	for {
-		conn, err := net.Dial("unix", c.socket)
-		if err == nil {
-			var reply sharedReply
-			sc := &sharedConn{Conn: conn, in: bufio.NewReader(conn)}
-			if reply, err = sc.exchange(ctx, req); err == nil {
-				return sc, reply, nil
-			}
-			conn.Close()
-			if !errors.Is(err, errNoAnswer) {
-				return nil, reply, err
-			}
-		} else if time.Since(started) > startInterval {
-			if err := c.start(); err != nil {
-				return nil, sharedReply{}, fmt.Errorf("starting 'alps tailnet': %w", err)
-			}
-			started = time.Now()
-		}
-		if time.Since(begin) > startTimeout {
-			return nil, sharedReply{}, fmt.Errorf("'alps tailnet' does not answer (%w); its log is in %s", err, sharedLogPath())
-		}
-		select {
-		case <-ctx.Done():
-			return nil, sharedReply{}, ctx.Err()
-		case <-time.After(50 * time.Millisecond):
-		}
-	}
-}
-
-// sharedConn is a connection to the process. Data that came with the answer is
-// in the buffer, so it must be read from there.
-type sharedConn struct {
-	net.Conn
-	in *bufio.Reader
-}
-
-func (c *sharedConn) Read(b []byte) (int, error) { return c.in.Read(b) }
-
-func (c *sharedConn) exchange(ctx context.Context, req sharedRequest) (sharedReply, error) {
-	stop := context.AfterFunc(ctx, func() { c.Close() })
-	defer stop()
-	answered := false
-	failed := func(err error) (sharedReply, error) {
-		switch {
-		case ctx.Err() != nil:
-			return sharedReply{}, ctx.Err()
-		case answered:
-			return sharedReply{}, fmt.Errorf("'alps tailnet' stopped; its log is in %s", sharedLogPath())
-		}
-		return sharedReply{}, errNoAnswer
-	}
-	if err := json.NewEncoder(c.Conn).Encode(req); err != nil {
-		return failed(err)
-	}
-	for {
-		line, err := c.in.ReadBytes('\n')
-		if err != nil {
-			return failed(err)
-		}
-		answered = true
-		var reply sharedReply
-		if err := json.Unmarshal(line, &reply); err != nil {
-			return reply, fmt.Errorf("'alps tailnet': unexpected answer: %w", err)
-		}
-		switch {
-		case reply.Error != "":
-			return reply, errors.New(reply.Error)
-		case reply.Login != "":
-			printLogin(reply.Login)
-		case reply.Done:
-			if !stop() { // ctx ended, and the connection is closed
-				return reply, ctx.Err()
-			}
-			return reply, nil
-		}
-	}
-}
-
-// join joins the tailnet. If this machine is not logged in, it shows where to
-// log in and waits for that.
-func (c *sharedClient) join(ctx context.Context, authKey string) error {
-	conn, _, err := c.call(ctx, sharedRequest{Op: "join", AuthKey: authKey})
-	if err != nil {
-		return err
-	}
-	return conn.Close()
-}
-
-// online reports whether the node with the given name is online.
-func (c *sharedClient) online(ctx context.Context, name string) (bool, error) {
-	conn, reply, err := c.call(ctx, sharedRequest{Op: "online", Name: name})
-	if err != nil {
-		return false, err
-	}
-	return reply.Online, conn.Close()
-}
-
-// dial connects to the ssh server of a session's agent. It waits at most the
-// given time for the agent to be online and to accept the connection.
-func (c *sharedClient) dial(ctx context.Context, name string, wait time.Duration) (net.Conn, error) {
-	conn, _, err := c.call(ctx, sharedRequest{Op: "dial", Name: name, Wait: wait})
-	if err != nil {
-		return nil, err
-	}
-	return conn, nil
-}
-
-func stopShared() error {
-	conn, err := net.Dial("unix", sharedSocketPath())
-	if err != nil {
-		fmt.Println("'alps tailnet' is not running")
-		return nil
-	}
-	sc := &sharedConn{Conn: conn, in: bufio.NewReader(conn)}
-	defer sc.Close()
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	if _, err := sc.exchange(ctx, sharedRequest{Op: "stop"}); err != nil {
-		return err
-	}
-	fmt.Println("'alps tailnet' stopped")
 	return nil
 }

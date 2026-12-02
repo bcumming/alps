@@ -1,0 +1,55 @@
+package main
+
+import (
+	"cmp"
+	"context"
+	"fmt"
+	"os"
+)
+
+// cancelSession ends a session on its cluster. via is how to reach the cluster,
+// or "" for the way in which the session was started.
+func cancelSession(ctx context.Context, st sessionRecord, via string) error {
+	cfg, err := loadConfig(configPath())
+	if err != nil {
+		return err
+	}
+	r, err := newRemote(cfg, st.Cluster, cmp.Or(via, st.Via, defaultVia))
+	if err != nil {
+		return err
+	}
+	return r.cancel(ctx, st.Name, st.JobID)
+}
+
+func cmdStop(args []string) error {
+	fs := newFlags("stop", "usage: alps stop [flags] <session>\n\nends a session: cancels its job and removes its files.\n")
+	via := fs.String("via", "", "how to reach the cluster: "+viaF7T+" or "+viaSSH+" (default: as when the session was started)")
+	localOnly := fs.Bool("local", false, "only remove this machine's record of the session; do not contact the cluster")
+	if err := fs.parse(args, "session"); err != nil {
+		return err
+	}
+	name := fs.Arg(0)
+	if *localOnly {
+		// The record may be one that cannot be read.
+		if _, err := os.Stat(sessionDir(name)); checkSessionName(name) != nil || err != nil {
+			_, err := findSession(name)
+			return err
+		}
+	} else {
+		st, err := findSession(name)
+		if err != nil {
+			return err
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), cleanupTimeout)
+		defer cancel()
+		if err := cancelSession(ctx, st, *via); err != nil {
+			return fmt.Errorf("could not cancel job %s: %w (the session is kept; 'alps stop --local %s' removes it from this machine only)", st.JobID, err, st.Name)
+		}
+	}
+	if err := removeSession(name); err != nil {
+		return err
+	}
+	updateSSHConfig()
+	fmt.Printf("session %s stopped\n", name)
+	return nil
+}

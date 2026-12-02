@@ -96,11 +96,11 @@ func leaveTailnet(s *tsnet.Server) {
 	s.Close()
 }
 
-// tsNode is the tailnet node of this machine.
-type tsNode struct{ *tsnet.Server }
+// tsnetNode is the tailnet node of this machine.
+type tsnetNode struct{ *tsnet.Server }
 
 // address returns the address of the node with the given name, if it is online.
-func (n tsNode) address(ctx context.Context, name string) (addr netip.Addr, online bool, err error) {
+func (n tsnetNode) address(ctx context.Context, name string) (addr netip.Addr, online bool, err error) {
 	lc, err := n.LocalClient()
 	if err != nil {
 		return addr, false, err
@@ -120,12 +120,12 @@ func (n tsNode) address(ctx context.Context, name string) (addr netip.Addr, onli
 	return addr, false, nil
 }
 
-func (n tsNode) online(ctx context.Context, name string) (bool, error) {
+func (n tsnetNode) online(ctx context.Context, name string) (bool, error) {
 	_, online, err := n.address(ctx, name)
 	return online, err
 }
 
-func (n tsNode) dial(ctx context.Context, name string) (net.Conn, error) {
+func (n tsnetNode) dial(ctx context.Context, name string) (net.Conn, error) {
 	for {
 		addr, online, err := n.address(ctx, name)
 		if online {
