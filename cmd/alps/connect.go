@@ -29,15 +29,9 @@ const (
 // connectOptions are the options of one session after the command line, the
 // configuration file and the defaults are combined.
 type connectOptions struct {
-	session   string
-	cluster   string
-	via       string
-	limit     time.Duration
-	partition string
-	account   string
-	uenv      string
-	view      string
-	container *container // nil for none
+	jobSpec
+	cluster string
+	via     string
 }
 
 // resolveOptions combines the sources of the session's options. A flag given
@@ -244,16 +238,7 @@ func cmdConnect(args []string) error {
 	if err != nil {
 		return err
 	}
-	job, err := r.submit(ctx, jobOptions{
-		name:      o.session,
-		minutes:   slurmMinutes(o.limit),
-		partition: o.partition,
-		account:   o.account,
-		uenv:      o.uenv,
-		view:      o.view,
-		container: o.container,
-		agent:     agent,
-	}, agentFile)
+	job, err := r.submit(ctx, o.jobSpec, agent, agentFile)
 	if err != nil {
 		return err
 	}
@@ -305,29 +290,6 @@ browser there. Create a reusable and ephemeral key at
 
 and save it in that file, or give another file with --auth-key-file. See
 https://bcumming.github.io/alps/quickstart/#tailscale-auth-key`, err)
-}
-
-// agentToInstall returns the agent build to copy to the cluster, or nil if the
-// cluster has it already. path is the build, or "" to find it.
-func agentToInstall(ctx context.Context, r remote, arch, path string) (*agentBuild, error) {
-	if path == "" {
-		var err error
-		if path, err = agentBinary(arch); err != nil {
-			return nil, err
-		}
-	}
-	agent, err := readAgentBuild(path)
-	if err != nil {
-		return nil, err
-	}
-	installed, err := r.installedAgent(ctx)
-	if err != nil {
-		return nil, err
-	}
-	if installed == agent.sum {
-		return nil, nil
-	}
-	return agent, nil
 }
 
 // waitForSession waits until the job's agent is on the tailnet and accepts

@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 // fakeLoginNode makes "ssh <host> <command>" run the command on this machine,
@@ -72,11 +73,11 @@ func TestSSHRemote(t *testing.T) {
 		t.Fatalf("agentToInstall = %v, %v", agent, err)
 	}
 
-	options := jobOptions{
-		name: "test", minutes: 30, partition: "debug", account: "csstaff",
-		uenv: "prgenv-gnu/25.6:v2", view: "default", agent: agent,
+	options := jobSpec{
+		session: "test", limit: 30 * time.Minute, partition: "debug", account: "csstaff",
+		environment: environment{uenv: "prgenv-gnu/25.6:v2", view: "default"},
 	}
-	job, err := r.submit(ctx, options, []byte(`{"auth_key":"tskey"}`))
+	job, err := r.submit(ctx, options, agent, []byte(`{"auth_key":"tskey"}`))
 	if err != nil || job != "4242" {
 		t.Fatalf("submit = %q, %v", job, err)
 	}
@@ -115,8 +116,8 @@ func TestSSHRemote(t *testing.T) {
 	}
 
 	// Without an account, the job is charged to the primary group.
-	options.agent, options.account = nil, ""
-	if _, err := r.submit(ctx, options, nil); err != nil || !strings.Contains(get("sbatch.args"), "--account=g123\n") {
+	options.account = ""
+	if _, err := r.submit(ctx, options, nil, nil); err != nil || !strings.Contains(get("sbatch.args"), "--account=g123\n") {
 		t.Errorf("submit without an account: %v\n%s", err, get("sbatch.args"))
 	}
 
@@ -154,7 +155,7 @@ func TestSSHRemote(t *testing.T) {
 
 	// A failed submission leaves no session file, with its auth key, behind.
 	put("sbatch.fail", "")
-	if _, err := r.submit(ctx, options, []byte("tskey")); err == nil {
+	if _, err := r.submit(ctx, options, nil, []byte("tskey")); err == nil {
 		t.Error("submit did not fail")
 	}
 	if _, err := os.Stat(dir); !os.IsNotExist(err) {
@@ -179,7 +180,7 @@ func TestSSHInstallInterrupted(t *testing.T) {
 	os.MkdirAll(filepath.Dir(installed), 0o755)
 	os.WriteFile(installed, []byte("old"), 0o755)
 	agent := &agentBuild{data: []byte("new build"), sum: "0000"} // does not match, as if cut short
-	if _, err := r.submit(context.Background(), jobOptions{name: "test", minutes: 1, partition: "debug", agent: agent}, nil); err == nil {
+	if _, err := r.submit(context.Background(), testJob, agent, nil); err == nil {
 		t.Error("submit did not fail")
 	}
 	if files, _ := filepath.Glob(installed + "*"); len(files) != 1 {

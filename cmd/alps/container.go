@@ -20,9 +20,6 @@ type container struct {
 	image string // an image, in the form that the Container Engine uses
 }
 
-// edfFileName is the name of the user's own EDF in the session's directory.
-const edfFileName = "user.toml"
-
 // Values that become part of the job script and of an EDF.
 var (
 	edfNameRE = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9._+-]*$`)
@@ -148,10 +145,10 @@ done
 	//
 	// srun gets all CPUs of the job, and lets other steps use them too.
 	b.WriteString(`    echo "mounts = [$mounts]"
-} > "$dir/alps.toml" || exit 1
-session=$(cat "$dir/agent.json") || exit 1
-rm -f "$dir/agent.json"
-exec srun --nodes=1 --ntasks=1 --overlap --cpu-bind=none --environment="$dir/alps.toml" \
+} > "$dir/` + jobEDFName + `" || exit 1
+session=$(cat "$dir/` + sessionFileName + `") || exit 1
+rm -f "$dir/` + sessionFileName + `"
+exec srun --nodes=1 --ntasks=1 --overlap --cpu-bind=none --environment="$dir/` + jobEDFName + `" \
     "$bin" agent --container --session - <<END_OF_SESSION
 $session
 END_OF_SESSION

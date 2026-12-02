@@ -113,10 +113,10 @@ func TestResolveOptions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := connectOptions{
-		session: "daint-debug", cluster: "daint", via: "f7t", limit: 30 * time.Minute,
-		partition: "debug", uenv: "prgenv-gnu/25.6:v2", view: "default",
-	}
+	want := connectOptions{cluster: "daint", via: "f7t", jobSpec: jobSpec{
+		session: "daint-debug", limit: 30 * time.Minute, partition: "debug",
+		environment: environment{uenv: "prgenv-gnu/25.6:v2", view: "default"},
+	}}
 	if o != want {
 		t.Errorf("from config: got %+v, want %+v", o, want)
 	}
@@ -126,10 +126,9 @@ func TestResolveOptions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want = connectOptions{
-		session: "mine", cluster: "eiger", via: "f7t", limit: 10 * time.Minute,
-		partition: "normal", account: "csstaff",
-	}
+	want = connectOptions{cluster: "eiger", via: "f7t", jobSpec: jobSpec{
+		session: "mine", limit: 10 * time.Minute, partition: "normal", account: "csstaff",
+	}}
 	if o != want {
 		t.Errorf("flags over config: got %+v, want %+v", o, want)
 	}

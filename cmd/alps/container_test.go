@@ -124,7 +124,7 @@ sessions:
 		fs.Parse(strings.Fields(args))
 		return resolveOptions(fs, cfg)
 	}
-	for args, want := range map[string]connectOptions{
+	for args, want := range map[string]environment{
 		"--config uenv":                    {uenv: "prgenv-gnu/25.6:v2", view: "default"},
 		"--config uenv --view modules":     {uenv: "prgenv-gnu/25.6:v2", view: "modules"},
 		"--config uenv --uenv other":       {uenv: "other"},
@@ -138,9 +138,8 @@ sessions:
 		"-c daint --edf cpe-gnu-26.03":     {container: &container{name: "cpe-gnu-26.03"}},
 	} {
 		o, err := resolve(args)
-		got := connectOptions{uenv: o.uenv, view: o.view, container: o.container}
-		if err != nil || !reflect.DeepEqual(got, want) {
-			t.Errorf("%s: got %+v %+v, %v", args, got, got.container, err)
+		if err != nil || !reflect.DeepEqual(o.environment, want) {
+			t.Errorf("%s: got %+v %+v, %v", args, o.environment, o.container, err)
 		}
 	}
 	for args, want := range map[string]string{
@@ -226,7 +225,7 @@ func TestContainerJob(t *testing.T) {
 	} {
 		os.MkdirAll(dir, 0o700)
 		os.WriteFile(dir+"/agent.json", []byte(session), 0o600)
-		script := jobScript(home, "arm64", jobOptions{name: "test", container: &c.container}, true)
+		script := jobScript(home, "arm64", jobSpec{session: "test", environment: environment{container: &c.container}}, nil)
 		if strings.Contains(script, "#SBATCH") || strings.Contains(script, "image = \"x\"") {
 			t.Errorf("%s: script:\n%s", c.name, script)
 		}
@@ -244,7 +243,8 @@ func TestContainerJob(t *testing.T) {
 // if the submission fails.
 func TestContainerFile(t *testing.T) {
 	const edf = "image = \"x\"\n[env]\nTOKEN = \"hidden\"\n"
-	o := jobOptions{name: "test", minutes: 5, partition: "debug", container: &container{file: []byte(edf)}}
+	o := testJob
+	o.container = &container{file: []byte(edf)}
 	check := func(t *testing.T, dir, script string) {
 		t.Helper()
 		if data, _ := os.ReadFile(dir + "/user.toml"); string(data) != edf {
@@ -261,13 +261,13 @@ func TestContainerFile(t *testing.T) {
 		home := fakeLoginNode(t)
 		r := &sshRemote{host: "daint", arch: "arm64"}
 		dir := remoteSessionDir(home, "test")
-		if _, err := r.submit(context.Background(), o, []byte("tskey")); err != nil {
+		if _, err := r.submit(context.Background(), o, nil, []byte("tskey")); err != nil {
 			t.Fatal(err)
 		}
 		script, _ := os.ReadFile(home + "/sbatch.script")
 		check(t, dir, string(script))
 		os.WriteFile(home+"/sbatch.fail", nil, 0o600)
-		if _, err := r.submit(context.Background(), o, []byte("tskey")); err == nil {
+		if _, err := r.submit(context.Background(), o, nil, []byte("tskey")); err == nil {
 			t.Error("submit did not fail")
 		}
 		if _, err := os.Stat(dir); !os.IsNotExist(err) {
@@ -276,7 +276,7 @@ func TestContainerFile(t *testing.T) {
 	})
 	t.Run("f7t", func(t *testing.T) {
 		f, r := newFakeFirecrest(t)
-		if _, err := r.submit(context.Background(), o, []byte("tskey")); err != nil {
+		if _, err := r.submit(context.Background(), o, nil, []byte("tskey")); err != nil {
 			t.Fatal(err)
 		}
 		check(t, f.local(testSessionDir), f.job.Script)

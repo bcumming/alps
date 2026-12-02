@@ -128,27 +128,21 @@ func (r *f7tRemote) installedAgent(ctx context.Context) (string, error) {
 
 // submit writes the session's files to the cluster and submits the job that
 // runs the agent. It returns the job id. If it fails, it leaves no files.
-func (r *f7tRemote) submit(ctx context.Context, o jobOptions, agentFile []byte) (id string, err error) {
+func (r *f7tRemote) submit(ctx context.Context, job jobSpec, agent *agentBuild, sessionFile []byte) (id string, err error) {
 	home, err := r.homeDir(ctx)
 	if err != nil {
 		return "", suggestSSH(err)
 	}
-	if o.account == "" {
+	account := job.account
+	if account == "" {
 		// sbatch on Alps has no default. The primary group is the user's
 		// primary project.
-		o.account = r.group
+		account = r.group
 	}
-	dir := remoteSessionDir(home, o.name)
+	dir := remoteSessionDir(home, job.session)
 	defer func() {
-		// If the job was submitted in spite of the error, it ends at once: it
-		// does not find the session file.
 		if err != nil {
-			err = suggestSSH(err)
-			cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), cleanupTimeout)
-			defer cancel()
-			if rerr := r.steps.Remove(cleanup, dir); rerr != nil {
-				err = fmt.Errorf("%w (and %s:%s, which can hold the auth key, was not removed: %v)", err, r.host, dir, rerr)
-			}
+			err = abandon(ctx, suggestSSH(err), r.host+":"+dir, func(ctx context.Context) error { return r.steps.Remove(ctx, dir) })
 		}
 	}()
 	if err := r.steps.Mkdir(ctx, dir); err != nil {
@@ -158,18 +152,18 @@ func (r *f7tRemote) submit(ctx context.Context, o jobOptions, agentFile []byte) 
 	if err := r.steps.Chmod(ctx, dir, "700"); err != nil {
 		return "", err
 	}
-	if o.agent != nil {
-		if err := r.uploadAgent(ctx, dir, o.agent); err != nil {
+	if agent != nil {
+		if err := r.uploadAgent(ctx, dir, agent); err != nil {
 			return "", err
 		}
 	}
-	if o.container != nil && o.container.file != nil {
-		if err := r.steps.Upload(ctx, dir, edfFileName, o.container.file); err != nil {
+	if job.container != nil && job.container.file != nil {
+		if err := r.steps.Upload(ctx, dir, edfFileName, job.container.file); err != nil {
 			return "", err
 		}
 	}
 	// The secrets go in a file, not in the script: Slurm keeps job scripts.
-	if err := r.steps.Upload(ctx, dir, "agent.json", agentFile); err != nil {
+	if err := r.steps.Upload(ctx, dir, sessionFileName, sessionFile); err != nil {
 		return "", err
 	}
 	if ctx.Err() != nil {
@@ -179,13 +173,13 @@ func (r *f7tRemote) submit(ctx context.Context, o jobOptions, agentFile []byte) 
 	submitCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), cleanupTimeout)
 	defer cancel()
 	id, err = r.submitJob(submitCtx, firecrest.JobDescription{
-		Name:             "alps-" + o.name,
-		Account:          o.account,
-		Partition:        o.partition,
-		TimeLimit:        o.minutes,
+		Name:             job.jobName(),
+		Account:          account,
+		Partition:        job.partition,
+		TimeLimit:        slurmMinutes(job.limit),
 		WorkingDirectory: home,
-		StandardOutput:   dir + "/job-%j.out",
-		Script:           jobScript(home, r.arch, o, true),
+		StandardOutput:   dir + "/" + jobOutputName("%j"),
+		Script:           jobScript(home, r.arch, job, agent),
 	})
 	if err != nil {
 		return "", err
@@ -230,11 +224,6 @@ func (r *f7tRemote) submitJob(ctx context.Context, job firecrest.JobDescription)
 	}
 }
 
-// partPrefix is the name of the parts of the compressed agent build, without
-// their numbers. It contains the checksum, so that the job does not mix them
-// with parts that an earlier session left.
-func (a *agentBuild) partPrefix() string { return "agent-" + a.sum + ".gz." }
-
 // uploadAgent uploads an agent build, compressed and in parts that are small
 // enough for a direct upload.
 func (r *f7tRemote) uploadAgent(ctx context.Context, dir string, agent *agentBuild) error {
@@ -261,7 +250,7 @@ func (r *f7tRemote) jobOutput(ctx context.Context, name, id string) (string, err
 	if err != nil {
 		return "", err
 	}
-	out, err := r.steps.Tail(ctx, remoteSessionDir(home, name)+"/job-"+id+".out", 20)
+	out, err := r.steps.Tail(ctx, remoteSessionDir(home, name)+"/"+jobOutputName(id), 20)
 	return strings.TrimSpace(out), err
 }
 

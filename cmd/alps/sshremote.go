@@ -84,50 +84,48 @@ func (r *sshRemote) installedAgent(ctx context.Context) (string, error) {
 	return sum, nil
 }
 
-func (r *sshRemote) submit(ctx context.Context, o jobOptions, agentFile []byte) (id string, err error) {
-	if o.agent != nil {
+func (r *sshRemote) submit(ctx context.Context, job jobSpec, agent *agentBuild, sessionFile []byte) (id string, err error) {
+	if agent != nil {
 		progress("copying the agent to %s", r.host)
-		script := `bin="` + agentPath(sshHome, r.arch) + `"` + "\n" + o.agent.installScript("", "$$")
-		if _, err := r.run(ctx, script, bytes.NewReader(o.agent.compressed())); err != nil {
+		script := `bin="` + agentPath(sshHome, r.arch) + `"` + "\n" + agent.installScript("", "$$")
+		if _, err := r.run(ctx, script, bytes.NewReader(agent.compressed())); err != nil {
 			return "", err
 		}
 	}
-	dir := remoteSessionDir(sshHome, o.name)
+	dir := remoteSessionDir(sshHome, job.session)
 	defer func() {
-		// ssh can fail after the job was submitted. That job ends at once: it
-		// does not find the session file.
+		// ssh can fail after the job was submitted.
 		if err != nil {
-			cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), cleanupTimeout)
-			defer cancel()
-			if _, rerr := r.run(cleanup, `rm -rf "`+dir+`"`, nil); rerr != nil {
-				err = fmt.Errorf("%w (and %s:%s, which can hold the auth key, was not removed: %v)", err, r.host, dir, rerr)
-			}
+			err = abandon(ctx, err, r.host+":"+dir, func(ctx context.Context) error {
+				_, err := r.run(ctx, `rm -rf "`+dir+`"`, nil)
+				return err
+			})
 		}
 	}()
-	if o.container != nil && o.container.file != nil {
+	if job.container != nil && job.container.file != nil {
 		// In a file and not in the job script, which Slurm keeps: an EDF can
 		// set variables that are secret.
 		if _, err := r.run(ctx, `
 umask 077
 d="`+dir+`"
 mkdir -p "$d" && chmod 700 "$d" && cat > "$d/`+edfFileName+`"
-`, bytes.NewReader(o.container.file)); err != nil {
+`, bytes.NewReader(job.container.file)); err != nil {
 			return "", err
 		}
 	}
 	// sbatch on Alps has no default account. The primary group is the user's
 	// primary project.
 	account := `"$(id -gn)"`
-	if o.account != "" {
-		account = shQuote(o.account)
+	if job.account != "" {
+		account = shQuote(job.account)
 	}
 	args := []string{
 		"--parsable",
-		"--job-name=" + shQuote("alps-"+o.name),
-		fmt.Sprintf("--time=%d", o.minutes),
-		"--partition=" + shQuote(o.partition),
+		"--job-name=" + shQuote(job.jobName()),
+		fmt.Sprintf("--time=%d", slurmMinutes(job.limit)),
+		"--partition=" + shQuote(job.partition),
 		"--account=" + account,
-		`--output="$d/job-%j.out"`,
+		`--output="$d/` + jobOutputName("%j") + `"`,
 	}
 	if ctx.Err() != nil {
 		return "", ctx.Err()
@@ -141,10 +139,10 @@ mkdir -p "$d" && chmod 700 "$d" && cat > "$d/`+edfFileName+`"
 umask 077
 d="`+dir+`"
 mkdir -p "$d" && chmod 700 "$d" || exit 1
-cat > "$d/agent.json" || exit 1
-job=$(printf %s `+shQuote(jobScript(sshHome, r.arch, o, false))+` | sbatch `+strings.Join(args, " ")+`) || exit 1
+cat > "$d/`+sessionFileName+`" || exit 1
+job=$(printf %s `+shQuote(jobScript(sshHome, r.arch, job, nil))+` | sbatch `+strings.Join(args, " ")+`) || exit 1
 echo "alps-job=$job"
-`, bytes.NewReader(agentFile))
+`, bytes.NewReader(sessionFile))
 	if err != nil {
 		return "", err
 	}
@@ -180,7 +178,7 @@ echo "alps-state=$s"
 func (r *sshRemote) jobOutput(ctx context.Context, name, id string) (string, error) {
 	// Encoded, to tell it from other output.
 	v, err := r.run(ctx, `
-f="`+remoteSessionDir(sshHome, name)+`/job-`+id+`.out"
+f="`+remoteSessionDir(sshHome, name)+`/`+jobOutputName(id)+`"
 [ -r "$f" ] || { echo "alps: $f does not exist" >&2; exit 1; }
 echo "alps-output=$(tail -n 20 "$f" | base64 | tr -d '\n')"
 `, nil)

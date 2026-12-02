@@ -224,11 +224,11 @@ func TestF7TRemote(t *testing.T) {
 	os.MkdirAll(filepath.Dir(old), 0o755)
 	os.WriteFile(old, []byte("old"), 0o644)
 
-	options := jobOptions{
-		name: "test", minutes: 30, partition: "debug", account: "csstaff",
-		uenv: "prgenv-gnu/25.6:v2", view: "default", agent: agent,
+	options := jobSpec{
+		session: "test", limit: 30 * time.Minute, partition: "debug", account: "csstaff",
+		environment: environment{uenv: "prgenv-gnu/25.6:v2", view: "default"},
 	}
-	job, err := r.submit(ctx, options, []byte(`{"auth_key":"tskey"}`))
+	job, err := r.submit(ctx, options, agent, []byte(`{"auth_key":"tskey"}`))
 	if err != nil || job != "4242" {
 		t.Fatalf("submit = %q, %v", job, err)
 	}
@@ -301,14 +301,13 @@ func TestF7TRemote(t *testing.T) {
 	if agent, err := agentToInstall(ctx, r, r.arch, build); err != nil || agent != nil {
 		t.Errorf("agentToInstall after the installation = %v, %v", agent, err)
 	}
-	options.agent = nil
-	if out, err := run(jobScript("/users/alice", "arm64", options, true)); err != nil || !strings.HasPrefix(out, "agent: ") {
+	if out, err := run(jobScript("/users/alice", "arm64", options, nil)); err != nil || !strings.HasPrefix(out, "agent: ") {
 		t.Errorf("job without an installation: %q, %v", out, err)
 	}
 
 	// Without an account, the job is charged to the primary group.
 	options.account = ""
-	if _, err := r.submit(ctx, options, nil); err != nil || f.job.Account != "g123" {
+	if _, err := r.submit(ctx, options, nil, nil); err != nil || f.job.Account != "g123" {
 		t.Errorf("submit without an account: account %q, %v", f.job.Account, err)
 	}
 
@@ -355,7 +354,7 @@ func TestSubmitFailure(t *testing.T) {
 			}
 			return 0, ""
 		}
-		_, err := r.submit(context.Background(), jobOptions{name: "test", minutes: 30, partition: "debug"}, []byte("tskey"))
+		_, err := r.submit(context.Background(), testJob, nil, []byte("tskey"))
 		if err == nil || !strings.Contains(err.Error(), "timeout") || !strings.Contains(err.Error(), "--via ssh") {
 			t.Errorf("%s fails: submit returned %v", failing, err)
 		}
@@ -381,7 +380,7 @@ func (f *fakeFirecrest) count(call string) int {
 // TestSubmitUncertain checks that a submission with an unclear result gives one
 // job, whether or not it reached Slurm.
 func TestSubmitUncertain(t *testing.T) {
-	o := jobOptions{name: "test", minutes: 30, partition: "debug"}
+	o := testJob
 	once := func(status int, message string) func(*http.Request) (int, string) {
 		done := false
 		return func(r *http.Request) (int, string) {
@@ -396,21 +395,21 @@ func TestSubmitUncertain(t *testing.T) {
 	// The job was submitted, but the answer was lost.
 	f, r := newFakeFirecrest(t)
 	f.lose = once(424, "Unable to establish SSH connection.")
-	if id, err := r.submit(context.Background(), o, nil); err != nil || id != "4242" || f.submitted != 1 {
+	if id, err := r.submit(context.Background(), o, nil, nil); err != nil || id != "4242" || f.submitted != 1 {
 		t.Errorf("answer lost: submit = %q, %v, %d jobs", id, err, f.submitted)
 	}
 
 	// The submission did not get through.
 	f, r = newFakeFirecrest(t)
 	f.fail = once(424, "Unable to establish SSH connection.")
-	if id, err := r.submit(context.Background(), o, nil); err != nil || id != "4242" || f.submitted != 1 {
+	if id, err := r.submit(context.Background(), o, nil, nil); err != nil || id != "4242" || f.submitted != 1 {
 		t.Errorf("request lost: submit = %q, %v, %d jobs", id, err, f.submitted)
 	}
 
 	// sbatch refused the job: that is final.
 	f, r = newFakeFirecrest(t)
 	f.fail = once(500, "sbatch: error: invalid partition")
-	if _, err := r.submit(context.Background(), o, nil); err == nil || !strings.Contains(err.Error(), "invalid partition") || f.count("POST /compute/daint/jobs") != 1 {
+	if _, err := r.submit(context.Background(), o, nil, nil); err == nil || !strings.Contains(err.Error(), "invalid partition") || f.count("POST /compute/daint/jobs") != 1 {
 		t.Errorf("job refused: %v after %d submissions", err, f.count("POST /compute/daint/jobs"))
 	}
 }
@@ -427,7 +426,7 @@ func TestFlaky(t *testing.T) {
 		}
 		return 0, ""
 	}
-	if id, err := r.submit(context.Background(), jobOptions{name: "test", minutes: 30, partition: "debug"}, nil); err != nil || id != "4242" || refused != 3 {
+	if id, err := r.submit(context.Background(), testJob, nil, nil); err != nil || id != "4242" || refused != 3 {
 		t.Errorf("submit = %q, %v after %d refusals", id, err, refused)
 	}
 	// A cancellation that fails while the job runs is tried again.
@@ -469,7 +468,7 @@ func TestSubmitInterrupted(t *testing.T) {
 		}
 		return 0, ""
 	}
-	if _, err := r.submit(ctx, jobOptions{name: "test", minutes: 30, partition: "debug"}, []byte("tskey")); err == nil {
+	if _, err := r.submit(ctx, testJob, nil, []byte("tskey")); err == nil {
 		t.Error("submit did not fail")
 	}
 	if slices.Contains(f.requests, "POST /compute/daint/jobs") {
