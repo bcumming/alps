@@ -22,3 +22,4 @@ A session survives a closed laptop or a change of network, and lasts until the j
 * [Quick start][ref-quickstart]: build `alps` and start your first session.
 * [Usage][ref-usage]: start, use, list and stop sessions.
 * [Design][ref-design]: how it works.
+* [Experiments][ref-experiments]: what we measured and tried.

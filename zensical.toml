@@ -21,6 +21,10 @@ nav = [
     {"How ssh reaches a session" = "design/ssh.md"},
     {"Security" = "design/security.md"},
   ]},
+  {"Experiments" = [
+    "experiments/index.md",
+    {"The path to a compute node" = "experiments/network-path.md"},
+  ]},
 ]
 
 # Validation: the docs are built with --strict, so every one of these is an

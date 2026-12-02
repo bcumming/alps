@@ -19,6 +19,7 @@ The process waits up to 30 seconds for the node to be online.
 The tailnet nodes are part of `alps`, built with Tailscale's `tsnet` library.
 Nothing is installed and no network interface is created, on either side.
 Tailscale connects the two nodes directly when it can, and through its relays when it cannot.
+On Daint it is [always a relay][ref-experiments-path], because compute nodes cannot use UDP to the internet.
 
 `alps setup-ssh` writes the same options as one `Host` block for each running session to `~/.local/state/alps/ssh_config`, and adds an `Include` of that file at the top of `~/.ssh/config`.
 The file is rewritten by `connect`, `status` and `stop`.
