@@ -24,6 +24,10 @@ On Daint it is [always a relay][ref-experiments-path], because compute nodes can
 `alps setup-ssh` writes the same options as one `Host` block for each running session to `~/.local/state/alps/ssh_config`, and adds an `Include` of that file at the top of `~/.ssh/config`.
 The file is rewritten by `connect`, `status` and `stop`.
 
+`alps exec` runs `ssh` with the same options.
+ssh joins the arguments of a command with spaces, and the agent passes the result to a shell.
+So `alps exec` quotes each argument, and puts `exec` in front: the shell replaces itself with the command, which then receives the signals itself.
+
 [](){#ref-design-shared}
 ## The background process
 

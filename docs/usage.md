@@ -8,6 +8,7 @@ Each session has a name, which you give to the other commands.
 |---|---|
 | [`alps connect`][ref-usage-connect] | start a session |
 | [`alps ssh`][ref-usage-ssh] | run ssh in a session |
+| [`alps exec`][ref-usage-exec] | run a command in a session |
 | [`alps status`][ref-usage-manage] | list the running sessions |
 | [`alps stop`][ref-usage-manage] | end a session |
 | [`alps setup-ssh`][ref-usage-plain-ssh] | let plain `ssh`, `scp` and editors reach sessions |
@@ -122,6 +123,42 @@ Remote forwarding (`-R`), ssh agent forwarding and X11 forwarding are not suppor
 
 You can have as many connections open as you like, to one or more sessions.
 They share a [background process][ref-design-shared], `alps tailnet`, which starts when it is needed and exits after 10 minutes without connections.
+
+[](){#ref-usage-exec}
+### Run a command
+
+`alps exec <session> -- <command>` runs a command with exactly the arguments you give:
+
+```console
+$ alps exec test -- hostname
+$ alps exec test -- bash                         # interactive shell
+$ alps exec test -- python3 -c 'print("a  b")'   # no extra quotes needed
+$ alps exec test -- bash -c 'ls *.txt | wc -l'   # pipes and wildcards need a shell
+$ alps exec test -- cat a.bin > a.bin            # output to a local file
+$ tar c src | alps exec test -- tar x            # input from a local command
+```
+
+The `--` is required.
+With `alps ssh test <command>`, a shell on the node interprets the arguments once more.
+
+The command gets a terminal if both standard input and output are terminals.
+
+| Option | Meaning |
+|---|---|
+| `--tty` | use a terminal, even if the output is redirected; standard input has to be a terminal |
+| `--no-tty` | do not use a terminal: keeps standard error separate from the output |
+| `--no-stdin` | do not read standard input, for example in a `while read` loop; implies `--no-tty` |
+
+The exit status is that of the command, 128 plus the signal number if a signal ended it, or 255 if `alps` or the connection failed.
+If the connection is lost, the command is stopped.
+
+To run in parallel, use `srun`.
+`srun --pty` needs the terminal of `alps exec`, so it does not work with `--no-tty`:
+
+```console
+$ alps exec test -- srun -n 4 ./app
+$ alps exec test -- srun --pty bash
+```
 
 [](){#ref-usage-plain-ssh}
 ### Plain ssh, scp and editors

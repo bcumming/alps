@@ -149,6 +149,12 @@ func cmdSSH(args []string) error {
 	if at := strings.LastIndexByte(name, '@'); at >= 0 {
 		name = name[at+1:] // the agent ignores the user name
 	}
+	return execSSH(name, args)
+}
+
+// execSSH replaces this process with the system ssh, connecting to a running
+// session. args are the arguments of ssh, with the session as the host.
+func execSSH(name string, args []string) error {
 	if _, err := liveSession(name); err != nil {
 		return err
 	}

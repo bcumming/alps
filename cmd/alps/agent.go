@@ -10,7 +10,9 @@ import (
 	"os/signal"
 	"path/filepath"
 	"strings"
+	"sync"
 	"syscall"
+	"time"
 
 	"github.com/creack/pty"
 	gssh "github.com/gliderlabs/ssh"
@@ -159,12 +161,21 @@ func serveSession(s gssh.Session) {
 	switch {
 	case err == nil:
 		s.Exit(0)
-	case errors.As(err, &exitErr) && exitErr.ExitCode() >= 0:
-		s.Exit(exitErr.ExitCode())
+	case errors.As(err, &exitErr):
+		s.Exit(exitStatus(exitErr))
 	default:
 		fmt.Fprintf(s.Stderr(), "alps agent: %v\n", err)
 		s.Exit(255)
 	}
+}
+
+// exitStatus returns the status of a command as a shell reports it: 128 plus
+// the signal number if a signal ended it. 255 would look like a failure of ssh.
+func exitStatus(err *exec.ExitError) int {
+	if ws, ok := err.Sys().(syscall.WaitStatus); ok && ws.Signaled() {
+		return 128 + int(ws.Signal())
+	}
+	return err.ExitCode()
 }
 
 // usableTerm returns the client's terminal type if this machine knows it. If
@@ -222,24 +233,58 @@ func runWithPty(s gssh.Session, cmd *exec.Cmd, req gssh.Pty, winCh <-chan gssh.W
 	if err != nil {
 		return err
 	}
-	defer f.Close()
+	var mu sync.Mutex // guards closed, and f against a resize while it closes
+	closed := false
+	defer func() {
+		mu.Lock()
+		defer mu.Unlock()
+		closed = true
+		f.Close()
+	}()
 
 	go func() {
 		for win := range winCh {
-			pty.Setsize(f, &pty.Winsize{Rows: uint16(win.Height), Cols: uint16(win.Width)})
+			mu.Lock()
+			if !closed {
+				pty.Setsize(f, &pty.Winsize{Rows: uint16(win.Height), Cols: uint16(win.Width)})
+			}
+			mu.Unlock()
 		}
 	}()
-	// When the client goes away, close the terminal so the shell gets a hangup.
+	// When the client goes away, hang up. Closing the terminal would do that
+	// too, but it has no effect while the copy below waits for output.
+	done := make(chan struct{})
+	defer close(done)
 	go func() {
-		<-s.Context().Done()
-		f.Close()
+		select {
+		case <-s.Context().Done():
+			syscall.Kill(-cmd.Process.Pid, syscall.SIGHUP)
+		case <-done:
+		}
 	}()
 	go io.Copy(f, s)
 	io.Copy(s, f) // ends when the shell exits and the terminal closes
 	return cmd.Wait()
 }
 
+// stopGrace is how long the processes of a command have to stop after the
+// client has gone away, before they are killed.
+const stopGrace = 5 * time.Second
+
+// stopGroup ends all processes of a process group.
+func stopGroup(pgid int, grace time.Duration) {
+	syscall.Kill(-pgid, syscall.SIGTERM)
+	for end := time.Now().Add(grace); time.Now().Before(end); time.Sleep(50 * time.Millisecond) {
+		if syscall.Kill(-pgid, 0) != nil {
+			return // none left
+		}
+	}
+	syscall.Kill(-pgid, syscall.SIGKILL)
+}
+
 func runWithPipes(s gssh.Session, cmd *exec.Cmd) error {
+	// A process group of its own, to be able to stop the command's children too.
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
 		return err
@@ -258,7 +303,7 @@ func runWithPipes(s gssh.Session, cmd *exec.Cmd) error {
 	go func() {
 		select {
 		case <-s.Context().Done():
-			cmd.Process.Kill()
+			stopGroup(cmd.Process.Pid, stopGrace)
 		case <-done:
 		}
 	}()

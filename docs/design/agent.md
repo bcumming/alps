@@ -21,6 +21,10 @@ For that client it serves:
 | `sftp` subsystem | serves your files, for `scp` and `sftp` |
 | `direct-tcpip` | connects to a port of the node, for `ssh -L` |
 
+A command without a terminal runs in a process group of its own.
+When the client goes away, the group gets `SIGTERM`, and `SIGKILL` after 5 seconds.
+With a terminal it gets a hangup, `SIGHUP`.
+
 Each process starts with the agent's own environment, so it sees what the job sees, plus any variables the client sends.
 
 If the node has no terminfo entry for the client's terminal, the agent sets `TERM` to `xterm-256color`.

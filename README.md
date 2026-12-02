@@ -151,6 +151,17 @@ alps ssh test -N -L 8000:localhost:8000     # forward a port, no shell
 rsync -e "alps ssh" -a src/ test:src/       # tools that accept an ssh command
 ```
 
+`alps exec <session> -- <command>` runs a command with exactly the arguments
+given, without a shell on the node. It uses a terminal if its input and output
+are terminals:
+
+```
+alps exec test -- hostname
+alps exec test -- bash                      # interactive shell
+alps exec test -- bash -c 'ls *.txt | wc'   # pipes and wildcards need a shell
+alps exec test -- cat a.bin > a.bin         # output to a local file
+```
+
 Shells and commands run inside the job's allocation, with the job's
 environment (`SLURM_*` variables, and the uenv if you gave one).
 

@@ -305,10 +305,11 @@ func TestUsableTerm(t *testing.T) {
 	}
 }
 
-// TestSystemSSH runs the system ssh and sftp, with the options alps gives
-// them, against the agent's ssh server. The tailnet is replaced by a local
-// TCP port; everything else is as in a real session.
-func TestSystemSSH(t *testing.T) {
+// startTestAgent serves a session called "test" on a local TCP port, which
+// replaces the tailnet; everything else is as in a real session. It returns
+// the system ssh, and the options of 'alps ssh' to connect to a session there.
+func startTestAgent(t *testing.T) (sshPath string, options func(name string) []string) {
+	t.Helper()
 	sshPath, err := exec.LookPath("ssh")
 	if err != nil {
 		t.Skip("no ssh on this machine")
@@ -330,17 +331,22 @@ func TestSystemSSH(t *testing.T) {
 	}
 	srv := newAgentServer(hostKey, clientKey)
 	go srv.Serve(ln)
-	defer srv.Close()
+	t.Cleanup(func() { srv.Close() })
 	_, port, _ := net.SplitHostPort(ln.Addr().String())
 
-	// The options of 'alps ssh', with a direct connection instead of the proxy.
-	options := func(name string) []string {
+	return sshPath, func(name string) []string {
 		args := []string{"-F", "/dev/null", "-o", "BatchMode=yes", "-o", "HostName=127.0.0.1", "-o", "Port=" + port}
 		for _, s := range sshSettings(name, "none") {
 			args = append(args, "-o", s.key+"="+s.value)
 		}
 		return args
 	}
+}
+
+// TestSystemSSH runs the system ssh and sftp, with the options alps gives
+// them, against the agent's ssh server.
+func TestSystemSSH(t *testing.T) {
+	sshPath, options := startTestAgent(t)
 	run := func(path string, args ...string) (string, error) {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()

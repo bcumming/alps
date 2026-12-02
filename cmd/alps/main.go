@@ -13,6 +13,7 @@ const usage = `usage: alps <command> [flags]
 on your machine:
   connect      start a session: submit a job on a cluster and wait until it runs
   ssh          run ssh in a session: a shell, a command, or port forwarding
+  exec         run a command in a session, with exactly the arguments given
   status       list the running sessions
   stop         end a session and cancel its job
   ssh-config   print the ssh configuration entry for a session
@@ -43,6 +44,8 @@ func main() {
 		err = cmdConnect(args)
 	case "ssh":
 		err = cmdSSH(args)
+	case "exec":
+		err = cmdExec(args)
 	case "status":
 		err = cmdStatus(args)
 	case "stop":
