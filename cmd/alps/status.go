@@ -4,11 +4,8 @@ import (
 	"cmp"
 	"context"
 	"fmt"
-	"os"
 	"strings"
 	"time"
-
-	"github.com/spf13/pflag"
 )
 
 // formatRemaining prints a time remaining as 21min or 2h05min.
@@ -21,14 +18,8 @@ func formatRemaining(d time.Duration) string {
 }
 
 func cmdStatus(args []string) error {
-	fs := pflag.NewFlagSet("alps status", pflag.ExitOnError)
-	fs.Usage = func() {
-		fmt.Fprint(os.Stderr, "usage: alps status\n\nlists the running sessions.\n")
-	}
-	fs.Parse(args)
-	if fs.NArg() > 0 {
-		fs.Usage()
-		os.Exit(2)
+	if err := newFlags("status", "usage: alps status\n\nlists the running sessions.\n").parse(args); err != nil {
+		return err
 	}
 	// Sessions past their time limit are removed here.
 	live, err := liveSessions()
@@ -76,16 +67,11 @@ func cancelSession(ctx context.Context, st sessionState, via string) error {
 }
 
 func cmdStop(args []string) error {
-	fs := pflag.NewFlagSet("alps stop", pflag.ExitOnError)
+	fs := newFlags("stop", "usage: alps stop [flags] <session>\n\nends a session: cancels its job and removes its files.\n")
 	via := fs.String("via", "", "how to reach the cluster: "+viaF7T+" or "+viaSSH+" (default: as when the session was started)")
 	localOnly := fs.Bool("local", false, "only remove this machine's record of the session; do not contact the cluster")
-	fs.Usage = func() {
-		fmt.Fprintf(os.Stderr, "usage: alps stop [flags] <session>\n\nends a session: cancels its job and removes its files.\n\n%s", fs.FlagUsages())
-	}
-	fs.Parse(args)
-	if fs.NArg() != 1 {
-		fs.Usage()
-		os.Exit(2)
+	if err := fs.parse(args, "session"); err != nil {
+		return err
 	}
 	st, err := liveSession(fs.Arg(0))
 	if err != nil {

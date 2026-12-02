@@ -2,7 +2,6 @@ package main
 
 import (
 	"errors"
-	"fmt"
 	"os"
 	"slices"
 	"strings"
@@ -23,7 +22,6 @@ on the node interprets them.
 
 the command gets a terminal if standard input and output are both terminals.
 the exit status is that of the command, or 255 if it could not be run.
-
 `
 
 // execRequest is a parsed 'alps exec' command line.
@@ -39,37 +37,32 @@ type execRequest struct {
 // after printing the usage, if they ask for help.
 func parseExec(args []string) (execRequest, error) {
 	var r execRequest
-	fs := pflag.NewFlagSet("alps exec", pflag.ContinueOnError)
+	fs := newFlags("exec", execUsage)
 	fs.BoolVar(&r.tty, "tty", false, "use a terminal, even if the output is redirected")
 	fs.BoolVar(&r.noTTY, "no-tty", false, "do not use a terminal")
 	fs.BoolVar(&r.noStdin, "no-stdin", false, "do not read standard input")
-	fs.Usage = func() { fmt.Fprint(os.Stderr, execUsage+fs.FlagUsages()) }
 
 	// Split before parsing: without the "--", the flags of the command would
 	// be reported as unknown flags of alps.
 	dash := slices.Index(args, "--")
 	if dash < 0 {
-		if len(args) == 0 || slices.Contains(args, "-h") || slices.Contains(args, "--help") {
+		if slices.Contains(args, "-h") || slices.Contains(args, "--help") {
 			fs.Usage()
 			return r, pflag.ErrHelp
 		}
-		return r, errors.New("the command has to follow '--', as in: alps exec <session> -- hostname")
+		return r, usageErrorf("exec", "the command has to follow '--', as in: alps exec <session> -- hostname")
 	}
-	if err := fs.Parse(args[:dash]); err != nil {
+	if err := fs.parse(args[:dash], "session"); err != nil {
 		return r, err
 	}
 	r.command = args[dash+1:]
 	switch {
-	case fs.NArg() == 0:
-		return r, errors.New("no session name given before '--'")
-	case fs.NArg() > 1:
-		return r, fmt.Errorf("only flags and one session name can come before '--', not %q", fs.Args())
 	case len(r.command) == 0:
-		return r, fmt.Errorf("no command given after '--'; for a login shell, use 'alps ssh %s'", fs.Arg(0))
+		return r, usageErrorf("exec", "no command given after '--'; for a login shell, use 'alps ssh %s'", fs.Arg(0))
 	case r.tty && r.noTTY:
-		return r, errors.New("--tty and --no-tty exclude each other")
+		return r, usageErrorf("exec", "--tty and --no-tty exclude each other")
 	case r.tty && r.noStdin:
-		return r, errors.New("--tty and --no-stdin exclude each other")
+		return r, usageErrorf("exec", "--tty and --no-stdin exclude each other")
 	}
 	r.session = fs.Arg(0)
 	return r, nil
@@ -122,13 +115,9 @@ func cmdExec(args []string) error {
 		}
 		return execSSH(r.session, sshArgs)
 	}()
-	switch {
-	case errors.Is(err, pflag.ErrHelp) && len(args) == 0:
-		return exitCode(2)
-	case errors.Is(err, pflag.ErrHelp):
-		return nil
+	if errors.Is(err, pflag.ErrHelp) {
+		return err
 	}
-	// Not 1, which could be the status of the command. ssh does the same.
-	fmt.Fprintf(os.Stderr, "alps: exec: %v\n", err)
-	return exitCode(255)
+	// Not 1 or 2, which could be the status of the command. ssh does the same.
+	return &exitError{255, err}
 }

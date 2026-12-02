@@ -18,19 +18,19 @@ import (
 	"github.com/creack/pty"
 	gssh "github.com/gliderlabs/ssh"
 	"github.com/pkg/sftp"
-	"github.com/spf13/pflag"
 	"golang.org/x/crypto/ssh"
 )
 
 func cmdAgent(args []string) error {
-	fs := pflag.NewFlagSet("alps agent", pflag.ExitOnError)
+	fs := newFlags("agent", "usage: alps agent --session <file>\n\nserves a session. the job that 'alps connect' submits runs this.\n")
 	sessionPath := fs.StringP("session", "s", "", "agent session file written by 'alps connect', or - for standard input (required)")
 	inContainer := fs.Bool("container", false, "the agent runs in a container")
-	keep := fs.Bool("keep-session-file", false, "do not delete the session file after reading it")
 	verbose := fs.BoolP("verbose", "v", false, "print the tailnet backend's log")
-	fs.Parse(args)
+	if err := fs.parse(args); err != nil {
+		return err
+	}
 	if *sessionPath == "" {
-		return errors.New("agent: --session is required")
+		return usageErrorf("agent", "--session is required")
 	}
 
 	var sess agentSession
@@ -43,10 +43,8 @@ func cmdAgent(args []string) error {
 			return err
 		}
 		// The file holds the auth key, so it should not outlive its one use.
-		if !*keep {
-			if err := os.Remove(*sessionPath); err != nil {
-				return err
-			}
+		if err := os.Remove(*sessionPath); err != nil {
+			return err
 		}
 	}
 	hostKey, err := ssh.ParsePrivateKey([]byte(sess.HostPrivateKey))

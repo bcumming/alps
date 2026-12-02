@@ -18,7 +18,6 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/spf13/pflag"
 	"golang.org/x/crypto/ssh"
 )
 
@@ -44,7 +43,7 @@ type connectOptions struct {
 // resolveOptions combines the sources of the session's options. A flag given
 // on the command line wins over the named configuration, which wins over the
 // default.
-func resolveOptions(fs *pflag.FlagSet, cfg configFile) (connectOptions, error) {
+func resolveOptions(fs *flags, cfg configFile) (connectOptions, error) {
 	var o connectOptions
 	var preset configSession
 	if name, _ := fs.GetString("config"); name != "" {
@@ -106,7 +105,7 @@ func resolveOptions(fs *pflag.FlagSet, cfg configFile) (connectOptions, error) {
 // resolveEnvironment sets the uenv or the container of the session. They
 // exclude each other, so one of them on the command line replaces whichever the
 // named configuration has.
-func (o *connectOptions) resolveEnvironment(fs *pflag.FlagSet, preset configSession) error {
+func (o *connectOptions) resolveEnvironment(fs *flags, preset configSession) error {
 	o.uenv, o.view = preset.Uenv.Name, preset.Uenv.View
 	edf, image := preset.Container.EDF, preset.Container.Image
 	edfDir := filepath.Dir(configPath())
@@ -155,8 +154,8 @@ func (o *connectOptions) resolveEnvironment(fs *pflag.FlagSet, preset configSess
 }
 
 // connectFlags defines the flags of 'alps connect'.
-func connectFlags() *pflag.FlagSet {
-	fs := pflag.NewFlagSet("alps connect", pflag.ExitOnError)
+func connectFlags() *flags {
+	fs := newFlags("connect", "usage: alps connect [flags]\n\nstarts a session: submits a job, waits until it runs, and exits.\nuse the session with 'alps ssh <session>'.\n")
 	fs.StringP("cluster", "c", "", "cluster to start the session on: "+strings.Join(slices.Sorted(maps.Keys(clusters)), ", "))
 	fs.String("via", "", "how to reach the cluster: "+viaF7T+" (FirecREST, with API keys) or "+viaSSH+" ('ssh <cluster>' must work) (default "+defaultVia+")")
 	fs.StringP("time", "t", "", "time limit, such as 10m or 3h (default "+defaultTimeLimit+")")
@@ -172,17 +171,13 @@ func connectFlags() *pflag.FlagSet {
 	fs.String("client-auth-key-file", "", "join this machine to the tailnet with this auth key instead of a browser login")
 	fs.String("agent-binary", "", "agent build to copy to the cluster (default: found beside this program)")
 	fs.DurationP("wait", "w", 0, "give up, and cancel the job, if the session has not started after this long (default: wait until it starts)")
-	fs.Usage = func() {
-		fmt.Fprintf(os.Stderr, "usage: alps connect [flags]\n\nstarts a session: submits a job, waits until it runs, and exits.\nuse the session with 'alps ssh <session>'.\n\n%s", fs.FlagUsages())
-	}
 	return fs
 }
 
 func cmdConnect(args []string) error {
 	fs := connectFlags()
-	fs.Parse(args)
-	if fs.NArg() > 0 {
-		return fmt.Errorf("connect: unexpected argument %q", fs.Arg(0))
+	if err := fs.parse(args); err != nil {
+		return err
 	}
 	keyFile, _ := fs.GetString("auth-key-file")
 	clientKeyFile, _ := fs.GetString("client-auth-key-file")
@@ -195,7 +190,7 @@ func cmdConnect(args []string) error {
 	}
 	o, err := resolveOptions(fs, cfg)
 	if err != nil {
-		return fmt.Errorf("connect: %w", err)
+		return err
 	}
 	if st, err := loadSession(o.session); err == nil && !st.expired() {
 		return fmt.Errorf("session %s is already running on %s (%s left): use 'alps ssh %s', or end it with 'alps stop %s'",

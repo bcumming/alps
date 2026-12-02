@@ -11,8 +11,6 @@ import (
 	"strings"
 	"syscall"
 	"time"
-
-	"github.com/spf13/pflag"
 )
 
 // clientTailnetDir is where this machine's tailnet identity is stored.
@@ -133,17 +131,14 @@ runs ssh in a running session. everything is passed on to the system ssh:
 `
 
 func cmdSSH(args []string) error {
-	if len(args) == 0 || args[0] == "-h" || args[0] == "--help" {
-		fmt.Fprint(os.Stderr, sshUsage)
-		if len(args) == 0 {
-			os.Exit(2)
-		}
+	if len(args) > 0 && (args[0] == "-h" || args[0] == "--help") {
+		fmt.Print(sshUsage)
 		return nil
 	}
 	// Tools such as git and rsync put ssh options before the host.
 	i := sshHostIndex(args)
 	if i < 0 {
-		return errors.New("ssh: no session name given")
+		return usageErrorf("ssh", "no session given")
 	}
 	name := args[i]
 	if at := strings.LastIndexByte(name, '@'); at >= 0 {
@@ -177,15 +172,10 @@ func execSSH(name string, args []string) error {
 }
 
 func cmdProxy(args []string) error {
-	fs := pflag.NewFlagSet("alps proxy", pflag.ExitOnError)
+	fs := newFlags("proxy", "usage: alps proxy [flags] <session>\n\nconnects stdin and stdout to the ssh server of a session's agent.\nssh runs this as its ProxyCommand; see 'alps ssh'.\n")
 	wait := fs.DurationP("wait", "w", 30*time.Second, "how long to wait for the session's agent to be reachable")
-	fs.Usage = func() {
-		fmt.Fprintf(os.Stderr, "usage: alps proxy [flags] <session>\n\nconnects stdin and stdout to the ssh server of a session's agent.\nssh runs this as its ProxyCommand; see 'alps ssh'.\n\n%s", fs.FlagUsages())
-	}
-	fs.Parse(args)
-	if fs.NArg() != 1 {
-		fs.Usage()
-		os.Exit(2)
+	if err := fs.parse(args, "session"); err != nil {
+		return err
 	}
 	st, err := liveSession(fs.Arg(0))
 	if err != nil {
@@ -204,14 +194,11 @@ func cmdProxy(args []string) error {
 }
 
 func cmdSSHConfig(args []string) error {
-	if len(args) != 1 || strings.HasPrefix(args[0], "-") {
-		fmt.Fprint(os.Stderr, "usage: alps ssh-config <session>\n\nprints the ssh configuration entry for a running session.\n")
-		if len(args) == 1 && (args[0] == "-h" || args[0] == "--help") {
-			return nil
-		}
-		os.Exit(2)
+	fs := newFlags("ssh-config", "usage: alps ssh-config <session>\n\nprints the ssh configuration entry for a running session.\n")
+	if err := fs.parse(args, "session"); err != nil {
+		return err
 	}
-	st, err := liveSession(args[0])
+	st, err := liveSession(fs.Arg(0))
 	if err != nil {
 		return err
 	}
@@ -224,14 +211,9 @@ func cmdSSHConfig(args []string) error {
 }
 
 func cmdSetupSSH(args []string) error {
-	fs := pflag.NewFlagSet("alps setup-ssh", pflag.ExitOnError)
-	fs.Usage = func() {
-		fmt.Fprint(os.Stderr, "usage: alps setup-ssh\n\nadds an Include line to ~/.ssh/config, so that 'ssh <session>' and editors\ncan reach running sessions by name. run it once.\n")
-	}
-	fs.Parse(args)
-	if fs.NArg() > 0 {
-		fs.Usage()
-		os.Exit(2)
+	fs := newFlags("setup-ssh", "usage: alps setup-ssh\n\nadds an Include line to ~/.ssh/config, so that 'ssh <session>' and editors\ncan reach running sessions by name. run it once.\n")
+	if err := fs.parse(args); err != nil {
+		return err
 	}
 	if err := writeSSHConfig(); err != nil {
 		return err

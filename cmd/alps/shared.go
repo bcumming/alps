@@ -17,8 +17,6 @@ import (
 	"sync"
 	"syscall"
 	"time"
-
-	"github.com/spf13/pflag"
 )
 
 // This machine has one identity on the tailnet, and only one process can use
@@ -284,17 +282,17 @@ func splice(ctx context.Context, aw io.Writer, ar io.Reader, bw io.Writer, br io
 }
 
 func cmdTailnet(args []string) error {
-	fs := pflag.NewFlagSet("alps tailnet", pflag.ExitOnError)
+	fs := newFlags("tailnet", fmt.Sprintf(`usage: alps tailnet [flags]
+
+connects this machine to the tailnet for all other alps commands. they start it
+in the background when they need it, and it exits when it is not used for %v.
+run it yourself with --verbose to look for a problem.
+`, sharedIdle))
 	verbose := fs.BoolP("verbose", "v", false, "print the tailnet backend's log")
 	stop := fs.Bool("stop", false, "stop the running process; this closes all connections to sessions")
 	background := fs.Bool("background", false, "write to "+sharedLogPath()+" (used by alps itself)")
-	fs.Usage = func() {
-		fmt.Fprintf(os.Stderr, "usage: alps tailnet [flags]\n\nconnects this machine to the tailnet for all other alps commands. they start it\nin the background when they need it, and it exits when it is not used for %v.\nrun it yourself with --verbose to look for a problem.\n\n%s", sharedIdle, fs.FlagUsages())
-	}
-	fs.Parse(args)
-	if fs.NArg() > 0 {
-		fs.Usage()
-		os.Exit(2)
+	if err := fs.parse(args); err != nil {
+		return err
 	}
 	if *stop {
 		return stopShared()
