@@ -7,6 +7,7 @@
 
 **Result.** Tailscale's direct connections need UDP, and Alps gets no UDP replies from the internet.
 A path through a login node is faster, but we [decided against it][ref-experiments-path-decision].
+A direct connection [requires][ref-experiments-path-direct] outgoing UDP from the compute nodes, and a NAT with endpoint-independent mapping.
 
 ## How Tailscale connects two nodes
 
@@ -59,13 +60,60 @@ We compared the two from the same laptop, to the same Daint compute node, with t
 We use them only where strictly required, such as to submit the job with `--via=ssh`.
 Sessions stay on the relay.
 
-Other ways to improve the path, none of them tried:
+[](){#ref-experiments-path-direct}
+## Requirements for a direct connection
 
-| Option | Assessment |
-|---|---|
-| CSCS allows outgoing UDP from compute nodes | could make direct connections possible, if the NAT of the compute nodes cooperates |
-| [our own DERP relay](https://tailscale.com/kb/1118/custom-derp-servers) close to CSCS | works over HTTPS, so needs no change at CSCS; needs a server with a public address, and is an alpha feature of Tailscale |
-| [Tailscale peer relay](https://tailscale.com/docs/features/peer-relay) | does not help outside Alps, because it uses UDP; inside Alps, it would have to be reachable from the laptop over UDP |
+*From the documentation and source code of Tailscale, not tested on Alps.*
+
+A direct connection is a UDP flow between the agent's socket on the compute node and the socket of `alps tailnet` on the laptop.
+Both ends send first, so neither needs an open incoming port.
+It depends on the firewall, the NAT and the agent:
+
+| Component | Now | Required |
+|---|---|---|
+| Firewall, compute nodes to the internet | no UDP replies arrive | stateful outgoing UDP: from source port 41641 to any address and port, and to port 3478 for STUN ([reference](https://tailscale.com/docs/reference/faq/firewall-ports)) |
+| NAT of the compute nodes | behaviour for UDP unknown | endpoint-independent mapping |
+| Agent | random UDP port | port 41641 (`Port` of `tsnet.Server`), if the firewall rule matches the source port |
+
+The destination cannot be restricted, because the address and port of the laptop are those that its own NAT assigns.
+
+### NAT mapping
+
+With endpoint-independent mapping, one internal address and port has the same public address and port for every destination.
+The address that a STUN server reports is then also valid for the laptop.
+With endpoint-dependent mapping, the NAT assigns another port for the flow to the laptop, which the laptop does not know.
+
+Tailscale calls these easy and hard NAT, and connects [as follows](https://tailscale.com/docs/reference/device-connectivity):
+
+| Laptop | Compute node: easy NAT | Compute node: hard NAT |
+|---|---|---|
+| no NAT | direct | direct |
+| easy NAT | direct | relay |
+| hard NAT | relay | relay |
+
+The laptop in our test was behind an easy NAT.
+Without a direct path, the connection stays on the relay.
+
+The mapping can be measured from a compute node, by sending STUN requests from one socket to several servers.
+It is endpoint-independent if all of them report the same address and port.
+
+### Peer relay
+
+A [peer relay](https://tailscale.com/docs/features/peer-relay) is a tailnet node that forwards UDP between two others.
+Tailscale prefers it to DERP when there is no direct path.
+
+* It needs one UDP port that both the laptop and the compute node can reach.
+* Both ends send to a fixed address, so the type of NAT does not matter.
+* It serves the devices of one tailnet only, and the policy of the tailnet has to grant its use.
+* The client side is part of the Tailscale library in `alps`.
+
+### Custom DERP server
+
+A [DERP server](https://tailscale.com/kb/1118/custom-derp-servers) close to the cluster would shorten the present path, without UDP between the nodes and the internet.
+
+* It needs a public address without NAT, with TCP ports 80 and 443 and UDP port 3478 open.
+* Each tailnet that uses it has to list it in its policy.
+* Tailscale describes the feature as alpha.
 
 ## Rex
 
