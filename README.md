@@ -141,9 +141,9 @@ alps connect --config daint-debug
 alps ssh daint-debug
 ```
 
-An option on the command line wins over the value in the file. The file can
-also set `via:`, `auth-key-file:` and `api-keys:` (the name of the API key file, if it is
-not `default`) at the top level.
+An option on the command line wins over the value in the file. `alps config`
+prints where this file, the keys and everything else are. All keys are described
+in the [documentation](https://bcumming.github.io/alps/configuration/).
 
 ### Use a session
 

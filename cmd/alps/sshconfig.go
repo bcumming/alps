@@ -87,6 +87,26 @@ func cmdSetupSSH(args []string) error {
 	return nil
 }
 
+func includeLine(target string) string { return "Include " + sshQuote(target) }
+
+// includesFile reports whether an ssh configuration file has the line that
+// addInclude adds.
+func includesFile(config, target string) (bool, error) {
+	data, err := os.ReadFile(config)
+	if errors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	for _, l := range strings.Split(string(data), "\n") {
+		if strings.TrimSpace(l) == includeLine(target) {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
 // addInclude puts an Include line for target at the top of an ssh
 // configuration file, unless it has one. It reports whether it changed the
 // file. The line goes first because an Include after a Host line applies to
@@ -96,15 +116,12 @@ func addInclude(config, target string) (bool, error) {
 	if resolved, err := filepath.EvalSymlinks(config); err == nil {
 		config = resolved
 	}
+	if included, err := includesFile(config, target); err != nil || included {
+		return false, err
+	}
 	old, err := os.ReadFile(config)
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return false, err
-	}
-	line := "Include " + sshQuote(target)
-	for _, l := range strings.Split(string(old), "\n") {
-		if strings.TrimSpace(l) == line {
-			return false, nil
-		}
 	}
 	mode := os.FileMode(0o600)
 	if info, err := os.Stat(config); err == nil {
@@ -113,7 +130,7 @@ func addInclude(config, target string) (bool, error) {
 	if err := os.MkdirAll(filepath.Dir(config), 0o700); err != nil {
 		return false, err
 	}
-	content := "# sessions on Alps compute nodes, see 'alps status'\n" + line + "\n"
+	content := "# sessions on Alps compute nodes, see 'alps status'\n" + includeLine(target) + "\n"
 	if len(old) > 0 {
 		content += "\n" + string(old)
 	}

@@ -10,6 +10,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -49,6 +50,8 @@ type configSession struct {
 	} `yaml:"container"`
 }
 
+var unknownFieldRE = regexp.MustCompile(`field (\S+) not found in type \S+( \{.*\})?`)
+
 // loadConfig reads sessions.yaml. Without the file, everything has its default.
 func loadConfig() (userConfig, error) {
 	c := userConfig{path: files().config()}
@@ -62,7 +65,8 @@ func loadConfig() (userConfig, error) {
 	dec := yaml.NewDecoder(bytes.NewReader(data))
 	dec.KnownFields(true) // a misspelled option is an error, not ignored
 	if err := dec.Decode(&c); err != nil && !errors.Is(err, io.EOF) {
-		return c, fmt.Errorf("%s: %w", c.path, err)
+		// The message names the Go type, which means nothing to the user.
+		return c, fmt.Errorf("%s: %s", c.path, unknownFieldRE.ReplaceAllString(err.Error(), `unknown key "$1"`))
 	}
 	if err := c.check(); err != nil {
 		return c, fmt.Errorf("%s: %w", c.path, err)

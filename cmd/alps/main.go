@@ -27,6 +27,7 @@ func commands() []command {
 		{name: "exec", run: cmdExec, summary: "run a command in a session, with exactly the arguments given"},
 		{name: "status", run: cmdStatus, summary: "list the running sessions"},
 		{name: "stop", run: cmdStop, summary: "end a session and cancel its job"},
+		{name: "config", run: cmdConfig, summary: "print where the configuration, the keys and other files are"},
 		{name: "ssh-config", run: cmdSSHConfig, summary: "print the ssh configuration entry for a session"},
 		{name: "setup-ssh", run: cmdSetupSSH, summary: "let plain 'ssh <session>' and editors reach sessions (run once)"},
 

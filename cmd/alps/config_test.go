@@ -68,11 +68,12 @@ func TestLoadConfig(t *testing.T) {
 	}
 
 	for content, want := range map[string]string{
-		"sessions:\n  - name: a\n    partitoin: debug\n": "partitoin",
+		"sessions:\n  - name: a\n    partitoin: debug\n": `line 3: unknown key "partitoin"`,
 		"sessions:\n  - cluster: daint\n":                "entry 1 has no name",
 		"sessions: [{name: a}, {name: b}, {name: a}]":    `two entries named "a"`,
 		"api-keys: ../work":                              "not the name of a key file",
 		"via: http":                                      "via: invalid way",
+		"sessions: [{name: a, uenv: {image: b}}]":        `unknown key "image"`,
 		"sessions: {name: a}":                            "cannot unmarshal",
 	} {
 		writeConfig(t, content)

@@ -14,6 +14,7 @@ nav = [
   {"Welcome" = "index.md"},
   {"Quick start" = "quickstart.md"},
   {"Usage" = "usage.md"},
+  {"Configuration" = "configuration.md"},
   {"Design" = [
     "design/index.md",
     {"Life of a session" = "design/lifecycle.md"},

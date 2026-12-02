@@ -11,6 +11,7 @@ Each session has a name, which you give to the other commands.
 | [`alps exec`][ref-usage-exec] | run a command in a session |
 | [`alps status`][ref-usage-manage] | list the running sessions |
 | [`alps stop`][ref-usage-manage] | end a session |
+| [`alps config`][ref-config-locations] | print where the configuration, keys and other files are |
 | [`alps setup-ssh`][ref-usage-plain-ssh] | let plain `ssh`, `scp` and editors reach sessions |
 | [`alps ssh-config`][ref-usage-plain-ssh] | print the ssh configuration entry for a session |
 
@@ -70,7 +71,7 @@ The session is the same in both cases.
 FirecREST sometimes fails for a few minutes, mostly because of its own connection to the cluster.
 `alps` [tries again][ref-design-firecrest], for up to 3 minutes; if it takes longer, use `--via=ssh`.
 
-To change the default, set `via: ssh` in the [configuration file][ref-usage-config].
+To change the default, set `via: ssh` in the [configuration file][ref-config-sessions].
 `alps stop` uses the way in which the session was started, unless you give it `--via`.
 
 [](){#ref-usage-container}
@@ -112,20 +113,15 @@ The first session with an image downloads it, which can take minutes and counts 
 
 Describe the sessions you start often in `~/.config/alps/sessions.yaml`:
 
-```yaml title="~/.config/alps/sessions.yaml"
+```yaml
 sessions:
     - name: daint-debug
       cluster: daint
       partition: debug
       time: 30m
-      account: csstaff
       uenv:
-        name: prgenv-gnu/25.6:v2
-        view: default
-    - name: pytorch
-      cluster: daint
-      container:
-        edf: ./pytorch.toml      # or image: ubuntu:24.04
+          name: prgenv-gnu/25.6:v2
+          view: default
 ```
 
 ```console
@@ -133,17 +129,8 @@ $ alps connect --config daint-debug
 $ alps ssh daint-debug
 ```
 
-Only `name` is required in an entry.
 An option on the command line wins over the value in the file.
-`--uenv`, `--edf` or `--image` replaces the uenv or container in the file.
-The path of an EDF is relative to the directory of `sessions.yaml`.
-The file can also set these at the top level:
-
-* `auth-key-file`: the file with the Tailscale auth key for jobs;
-* `via`: `f7t` or `ssh`, for sessions that do not set it; an entry can have its own `via:`;
-* `api-keys`: the name of the CSCS API key file, if it is not `default`.
-
-A misspelled key is an error.
+See [Configuration][ref-config-sessions] for all keys.
 
 [](){#ref-usage-ssh}
 ## Use a session
@@ -282,8 +269,7 @@ On your machine:
 | `~/.local/state/alps/sessions/<session>/` | the session's private key, the agent's host key and the job details |
 | `~/.local/state/alps/ssh_config` | ssh entries for the running sessions |
 
-`CSCS_CLIENT_ID` and `CSCS_CLIENT_SECRET` in the environment replace the API key file.
-`$XDG_CONFIG_HOME` and `$XDG_STATE_HOME` replace `~/.config` and `~/.local/state` when they are set.
+`alps config` prints where these files are on your machine, also if the [configuration][ref-config] changes that.
 
 On the cluster:
 
