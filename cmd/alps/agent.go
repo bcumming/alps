@@ -21,6 +21,9 @@ import (
 	"golang.org/x/crypto/ssh"
 )
 
+// agentJoinLimit is how long the agent tries to join the tailnet.
+const agentJoinLimit = 3 * time.Minute
+
 func cmdAgent(args []string) error {
 	fs := newFlags("agent", "usage: alps agent --session <file>\n\nserves a session. the job that 'alps connect' submits runs this.\n")
 	sessionPath := fs.StringP("session", "s", "", "agent session file written by 'alps connect', or - for standard input (required)")
@@ -71,7 +74,10 @@ func cmdAgent(args []string) error {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
-	ts, err := joinTailnet(ctx, tailnetOptions{
+	// The job costs something while it waits, and nobody can help the agent.
+	joinCtx, cancel := context.WithTimeout(ctx, agentJoinLimit)
+	defer cancel()
+	ts, err := joinTailnet(joinCtx, tailnetOptions{
 		hostname:  sess.Hostname,
 		dir:       stateDir,
 		authKey:   sess.AuthKey,
@@ -79,6 +85,9 @@ func cmdAgent(args []string) error {
 		verbose:   *verbose,
 		login:     printLogin,
 	})
+	if errors.Is(joinCtx.Err(), context.DeadlineExceeded) {
+		return fmt.Errorf("the agent did not join the tailnet within %v: check the auth key, and whether the tailnet asks for approval of new machines", agentJoinLimit)
+	}
 	if err != nil {
 		return err
 	}

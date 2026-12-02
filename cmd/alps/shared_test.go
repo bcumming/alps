@@ -232,6 +232,38 @@ func TestSharedLoginAbandoned(t *testing.T) {
 	st.waitEnd(t)
 }
 
+// TestSharedJoinLimit checks that a request does not wait forever for a machine
+// that cannot join, but does wait for the user to log in.
+func TestSharedJoinLimit(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	const limit = 50 * time.Millisecond
+
+	network := make(chan struct{})
+	st := newSharedTest(t, time.Minute, func(context.Context, func(string)) error { <-network; return nil })
+	if _, err := st.client.dial(ctx, "up", limit); err == nil || !strings.Contains(err.Error(), "check its network") {
+		t.Errorf("dial without a network: %v", err)
+	}
+	// The attempt goes on, and the next request uses it.
+	close(network)
+	if conn, err := st.client.dial(ctx, "up", limit); err != nil || st.joins.Load() != 1 {
+		t.Errorf("dial with a network: %v after %d joins", err, st.joins.Load())
+	} else {
+		conn.Close()
+	}
+
+	st = newSharedTest(t, time.Minute, func(_ context.Context, login func(string)) error {
+		login("https://login.example/1")
+		time.Sleep(4 * limit)
+		return nil
+	})
+	if conn, err := st.client.dial(ctx, "up", limit); err != nil {
+		t.Errorf("dial with a login that takes long: %v", err)
+	} else {
+		conn.Close()
+	}
+}
+
 func TestSharedErrors(t *testing.T) {
 	fail := true
 	st := newSharedTest(t, time.Minute, func(context.Context, func(string)) error {

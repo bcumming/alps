@@ -11,6 +11,8 @@ On start it:
 3. listens for ssh on port 22 of its tailnet address.
    That port exists only inside the agent process: it is not a port of the compute node.
 
+If it has not joined after 3 minutes, it gives up, and the job ends.
+
 It accepts one client key, and ignores the user name.
 For that client it serves:
 

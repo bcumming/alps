@@ -14,7 +14,7 @@ HostKeyAlias          <session>
 ```
 
 `alps proxy <session>` asks the [background process][ref-design-shared] for a connection to port 22 of the session's node, and copies between that and standard input and output.
-The process waits up to 30 seconds for the node to be online.
+The process waits up to 30 seconds to join the tailnet, if it has to, and then as long for the node to be online.
 
 The tailnet nodes are part of `alps`, built with Tailscale's `tsnet` library.
 Nothing is installed and no network interface is created, on either side.

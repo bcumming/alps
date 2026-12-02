@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -33,10 +34,14 @@ import (
 // sharedIdle is how long the process stays when nothing uses it.
 const sharedIdle = 10 * time.Minute
 
+// joinLimit is how long a request waits until this machine has joined the
+// tailnet, if it does not say. It does not include the time for a login.
+const joinLimit = time.Minute
+
 type sharedRequest struct {
 	Op      string        `json:"op"`                 // join, online, dial or stop
 	Name    string        `json:"name,omitempty"`     // online, dial: the node
-	Wait    time.Duration `json:"wait,omitempty"`     // dial: how long to wait for the node
+	Wait    time.Duration `json:"wait,omitempty"`     // how long to wait for this machine to join, and then for the node
 	AuthKey string        `json:"auth_key,omitempty"` // join: instead of a browser login
 }
 
@@ -148,8 +153,10 @@ func (s *sharedServer) stopIfIdle() {
 	}
 }
 
-// node returns the tailnet node, and joins the tailnet first if needed.
-func (s *sharedServer) node(ctx context.Context, authKey string, login func(url string)) (tailnetNode, error) {
+// node returns the tailnet node, and joins the tailnet first if needed. It
+// waits for that at most the given time, unless the user has to log in. The
+// attempt goes on for later requests.
+func (s *sharedServer) node(ctx context.Context, authKey string, limit time.Duration, login func(url string)) (tailnetNode, error) {
 	s.mu.Lock()
 	a := s.joined
 	if a == nil {
@@ -173,6 +180,7 @@ func (s *sharedServer) node(ctx context.Context, authKey string, login func(url 
 	}
 	s.mu.Unlock()
 
+	tooLong := time.After(limit)
 	shown := ""
 	for {
 		s.mu.Lock()
@@ -190,6 +198,10 @@ func (s *sharedServer) node(ctx context.Context, authKey string, login func(url 
 		select {
 		case <-a.done:
 		case <-changed:
+		case <-tooLong:
+			if shown == "" {
+				return nil, fmt.Errorf("this machine did not connect to the tailnet within %v: check its network", limit)
+			}
 		case <-ctx.Done():
 			return nil, ctx.Err()
 		}
@@ -233,7 +245,7 @@ func (s *sharedServer) handle(conn net.Conn) {
 		}
 	}()
 
-	node, err := s.node(ctx, req.AuthKey, func(url string) { out.Encode(sharedReply{Login: url}) })
+	node, err := s.node(ctx, req.AuthKey, cmp.Or(req.Wait, joinLimit), func(url string) { out.Encode(sharedReply{Login: url}) })
 	if err != nil {
 		out.Encode(sharedReply{Error: err.Error()})
 		return
