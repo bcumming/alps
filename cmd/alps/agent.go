@@ -33,7 +33,7 @@ func cmdAgent(args []string) error {
 		return usageErrorf("agent", "--session is required")
 	}
 
-	var sess agentSession
+	var sess agentConfig
 	if *sessionPath == "-" {
 		if err := json.NewDecoder(os.Stdin).Decode(&sess); err != nil {
 			return fmt.Errorf("the session on standard input: %w", err)

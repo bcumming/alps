@@ -70,10 +70,7 @@ func hostBlock(name string) (string, error) {
 
 // writeSSHConfig rewrites the ssh configuration file that alps maintains.
 func writeSSHConfig() error {
-	live, err := liveSessions()
-	if err != nil {
-		return err
-	}
+	live, _ := sessions() // the others cannot be used
 	var b strings.Builder
 	b.WriteString("# Written by alps: one entry for each running session. Do not edit.\n")
 	for _, st := range live {
@@ -87,6 +84,14 @@ func writeSSHConfig() error {
 		return err
 	}
 	return writeFile(sshConfigPath(), []byte(b.String()), 0o600)
+}
+
+// updateSSHConfig is writeSSHConfig for the commands whose own work is done
+// without it.
+func updateSSHConfig() {
+	if err := writeSSHConfig(); err != nil {
+		progress("the ssh configuration for sessions was not updated: %v", err)
+	}
 }
 
 // Options of ssh that take a value, from ssh(1). The value is either the rest
@@ -150,7 +155,7 @@ func cmdSSH(args []string) error {
 // execSSH replaces this process with the system ssh, connecting to a running
 // session. args are the arguments of ssh, with the session as the host.
 func execSSH(name string, args []string) error {
-	if _, err := liveSession(name); err != nil {
+	if _, err := findSession(name); err != nil {
 		return err
 	}
 	proxy, err := proxyCommand(name)
@@ -177,7 +182,7 @@ func cmdProxy(args []string) error {
 	if err := fs.parse(args, "session"); err != nil {
 		return err
 	}
-	st, err := liveSession(fs.Arg(0))
+	st, err := findSession(fs.Arg(0))
 	if err != nil {
 		return err
 	}
@@ -198,7 +203,7 @@ func cmdSSHConfig(args []string) error {
 	if err := fs.parse(args, "session"); err != nil {
 		return err
 	}
-	st, err := liveSession(fs.Arg(0))
+	st, err := findSession(fs.Arg(0))
 	if err != nil {
 		return err
 	}

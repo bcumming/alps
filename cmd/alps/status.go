@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"fmt"
+	"os"
 	"strings"
 	"time"
 )
@@ -21,14 +22,12 @@ func cmdStatus(args []string) error {
 	if err := newFlags("status", "usage: alps status\n\nlists the running sessions.\n").parse(args); err != nil {
 		return err
 	}
-	// Sessions past their time limit are removed here.
-	live, err := liveSessions()
+	removeExpired()
+	live, err := sessions()
 	if err != nil {
-		return err
+		progress("%v", err) // the others can still be listed
 	}
-	if err := writeSSHConfig(); err != nil {
-		return err
-	}
+	updateSSHConfig()
 	if len(live) == 0 {
 		fmt.Println("no sessions are running")
 		return nil
@@ -54,7 +53,7 @@ func cmdStatus(args []string) error {
 
 // cancelSession ends a session on its cluster. via is how to reach the cluster,
 // or "" for the way in which the session was started.
-func cancelSession(ctx context.Context, st sessionState, via string) error {
+func cancelSession(ctx context.Context, st sessionRecord, via string) error {
 	cfg, err := loadConfig(configPath())
 	if err != nil {
 		return err
@@ -73,23 +72,28 @@ func cmdStop(args []string) error {
 	if err := fs.parse(args, "session"); err != nil {
 		return err
 	}
-	st, err := liveSession(fs.Arg(0))
-	if err != nil {
-		return err
-	}
-	if !*localOnly {
+	name := fs.Arg(0)
+	if *localOnly {
+		// The record may be one that cannot be read.
+		if _, err := os.Stat(sessionDir(name)); checkSessionName(name) != nil || err != nil {
+			_, err := findSession(name)
+			return err
+		}
+	} else {
+		st, err := findSession(name)
+		if err != nil {
+			return err
+		}
 		ctx, cancel := context.WithTimeout(context.Background(), cleanupTimeout)
 		defer cancel()
 		if err := cancelSession(ctx, st, *via); err != nil {
 			return fmt.Errorf("could not cancel job %s: %w (the session is kept; 'alps stop --local %s' removes it from this machine only)", st.JobID, err, st.Name)
 		}
 	}
-	if err := removeSession(st.Name); err != nil {
+	if err := removeSession(name); err != nil {
 		return err
 	}
-	if err := writeSSHConfig(); err != nil {
-		return err
-	}
-	fmt.Printf("session %s stopped\n", st.Name)
+	updateSSHConfig()
+	fmt.Printf("session %s stopped\n", name)
 	return nil
 }

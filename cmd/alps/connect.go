@@ -169,26 +169,29 @@ func connectFlags() *flags {
 }
 
 func cmdConnect(args []string) error {
-	fs := connectFlags()
-	if err := fs.parse(args); err != nil {
+	opts := connectFlags()
+	if err := opts.parse(args); err != nil {
 		return err
 	}
-	keyFile, _ := fs.GetString("auth-key-file")
-	clientKeyFile, _ := fs.GetString("client-auth-key-file")
-	agentFlag, _ := fs.GetString("agent-binary")
-	wait, _ := fs.GetDuration("wait")
+	keyFile, _ := opts.GetString("auth-key-file")
+	clientKeyFile, _ := opts.GetString("client-auth-key-file")
+	agentFlag, _ := opts.GetString("agent-binary")
+	wait, _ := opts.GetDuration("wait")
 
 	cfg, err := loadConfig(configPath())
 	if err != nil {
 		return err
 	}
-	o, err := resolveOptions(fs, cfg)
+	o, err := resolveOptions(opts, cfg)
 	if err != nil {
 		return err
 	}
-	if st, err := loadSession(o.session); err == nil && !st.expired() {
+	removeExpired()
+	if s, err := loadSession(o.session); err == nil {
 		return fmt.Errorf("session %s is already running on %s (%s left): use 'alps ssh %s', or end it with 'alps stop %s'",
-			st.Name, st.Cluster, formatRemaining(time.Until(st.Ends)), st.Name, st.Name)
+			s.Name, s.Cluster, formatRemaining(time.Until(s.Ends)), s.Name, s.Name)
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return err
 	}
 
 	authKeyPath := defaultAuthKeyPath()
@@ -230,11 +233,11 @@ func cmdConnect(args []string) error {
 		return err
 	}
 
-	keys, err := newSession(o.session, authKey)
+	keys, agentConf, err := newSessionKeys(o.session, authKey)
 	if err != nil {
 		return err
 	}
-	agentFile, err := json.Marshal(keys.agent)
+	agentFile, err := json.Marshal(agentConf)
 	if err != nil {
 		return err
 	}
@@ -256,22 +259,17 @@ func cmdConnect(args []string) error {
 		return err
 	}
 
-	st := sessionState{
-		Name:      o.session,
-		Cluster:   o.cluster,
-		Via:       o.via,
-		Partition: o.partition,
-		JobID:     job,
-		Started:   started,
-		Ends:      started.Add(time.Duration(slurmMinutes(o.limit)) * time.Minute),
-	}
-	if err := saveSession(st, keys); err != nil {
+	if err := createSession(sessionRecord{
+		Name:    o.session,
+		Cluster: o.cluster,
+		Via:     o.via,
+		JobID:   job,
+		Ends:    started.Add(time.Duration(slurmMinutes(o.limit)) * time.Minute),
+	}, keys); err != nil {
 		return err
 	}
-	if err := writeSSHConfig(); err != nil {
-		return err
-	}
-	fmt.Printf("connection %s established\n\n    alps ssh %s\n\n", st.Name, st.Name)
+	updateSSHConfig()
+	fmt.Printf("connection %s established\n\n    alps ssh %s\n\n", o.session, o.session)
 	return nil
 }
 

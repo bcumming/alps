@@ -192,57 +192,6 @@ func TestConfigRejectsUnknownOption(t *testing.T) {
 	}
 }
 
-// saveTestSession stores a session that ends after the given time.
-func saveTestSession(t *testing.T, name string, left time.Duration) sessionKeys {
-	t.Helper()
-	keys, err := newSession(name, "tskey-test")
-	if err != nil {
-		t.Fatal(err)
-	}
-	st := sessionState{Name: name, Cluster: "daint", JobID: "1", Started: time.Now(), Ends: time.Now().Add(left)}
-	if err := saveSession(st, keys); err != nil {
-		t.Fatal(err)
-	}
-	return keys
-}
-
-func TestSessionStore(t *testing.T) {
-	t.Setenv("XDG_STATE_HOME", t.TempDir())
-	saveTestSession(t, "bravo", time.Hour)
-	saveTestSession(t, "alpha", time.Hour)
-	saveTestSession(t, "old", -time.Minute)
-
-	live, err := liveSessions()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(live) != 2 || live[0].Name != "alpha" || live[1].Name != "bravo" {
-		t.Errorf("liveSessions = %+v", live)
-	}
-	if _, err := os.Stat(sessionDir("old")); !os.IsNotExist(err) {
-		t.Error("the expired session was not removed")
-	}
-	if _, err := liveSession("old"); err == nil || !strings.Contains(err.Error(), "alpha, bravo") {
-		t.Errorf("liveSession(old) = %v", err)
-	}
-	if info, err := os.Stat(sessionKeyPath("alpha")); err != nil || info.Mode().Perm() != 0o600 {
-		t.Errorf("key file: %v %v", info, err)
-	}
-
-	if err := writeSSHConfig(); err != nil {
-		t.Fatal(err)
-	}
-	data, _ := os.ReadFile(sshConfigPath())
-	for _, want := range []string{"Host alpha\n", "Host bravo\n", " proxy alpha\n", "IdentityFile \"" + sessionKeyPath("alpha") + "\""} {
-		if !strings.Contains(string(data), want) {
-			t.Errorf("ssh_config lacks %q:\n%s", want, data)
-		}
-	}
-	if strings.Contains(string(data), "Host old") {
-		t.Error("ssh_config lists the expired session")
-	}
-}
-
 func TestAddInclude(t *testing.T) {
 	dir := t.TempDir()
 	real := filepath.Join(dir, "dotfiles", "ssh_config")
@@ -314,13 +263,13 @@ func startTestAgent(t *testing.T) (sshPath string, options func(name string) []s
 		t.Skip("no ssh on this machine")
 	}
 	t.Setenv("XDG_STATE_HOME", t.TempDir())
-	keys := saveTestSession(t, "test", time.Hour)
+	_, conf := createTestSession(t, "test", time.Hour)
 
-	hostKey, err := ssh.ParsePrivateKey([]byte(keys.agent.HostPrivateKey))
+	hostKey, err := ssh.ParsePrivateKey([]byte(conf.HostPrivateKey))
 	if err != nil {
 		t.Fatal(err)
 	}
-	clientKey, _, _, _, err := ssh.ParseAuthorizedKey([]byte(keys.agent.ClientPublicKey))
+	clientKey, _, _, _, err := ssh.ParseAuthorizedKey([]byte(conf.ClientPublicKey))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -369,7 +318,7 @@ func TestSystemSSH(t *testing.T) {
 
 	// A different session's key is refused, and a different host key is
 	// rejected by ssh.
-	other := saveTestSession(t, "other", time.Hour)
+	createTestSession(t, "other", time.Hour)
 	wrongKey := options("test")
 	for i, a := range wrongKey {
 		if strings.HasPrefix(a, "IdentityFile=") {
@@ -379,7 +328,6 @@ func TestSystemSSH(t *testing.T) {
 	if _, err := run(sshPath, append(wrongKey, "test", "true")...); err == nil {
 		t.Error("the agent accepted a key of another session")
 	}
-	_ = other
 	if _, err := run(sshPath, append(options("other"), "other", "true")...); err == nil {
 		t.Error("ssh accepted a host key of another session")
 	}
