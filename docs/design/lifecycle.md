@@ -29,6 +29,7 @@ sequenceDiagram
     The home directory is shared between clusters of different architectures, hence the machine type in the file name.
     This is the first request, so a problem with the API keys shows here.
 3. **Join the tailnet.**
+    The [background process][ref-design-shared] does this, unless it has joined already.
     This comes before the job is submitted because a first run needs a browser login, which should not happen while a job waits.
 4. **Make the keys.**
     Two new ed25519 key pairs: one for the client to log in with, one as the agent's host key.

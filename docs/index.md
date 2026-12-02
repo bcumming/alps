@@ -18,7 +18,6 @@ A session survives a closed laptop or a change of network, and lasts until the j
 
 !!! warning "Status"
     `alps` has been tested end to end on Daint only.
-    Use one connection at a time: see the [known issue][ref-usage-one-connection].
 
 * [Quick start][ref-quickstart]: build `alps` and start your first session.
 * [Usage][ref-usage]: start, use, list and stop sessions.

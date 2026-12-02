@@ -4,9 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"io/fs"
-	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -175,7 +173,6 @@ func cmdSSH(args []string) error {
 func cmdProxy(args []string) error {
 	fs := pflag.NewFlagSet("alps proxy", pflag.ExitOnError)
 	wait := fs.DurationP("wait", "w", 30*time.Second, "how long to wait for the session's agent to be reachable")
-	verbose := fs.BoolP("verbose", "v", false, "print the tailnet backend's log")
 	fs.Usage = func() {
 		fmt.Fprintf(os.Stderr, "usage: alps proxy [flags] <session>\n\nconnects stdin and stdout to the ssh server of a session's agent.\nssh runs this as its ProxyCommand; see 'alps ssh'.\n\n%s", fs.FlagUsages())
 	}
@@ -191,31 +188,12 @@ func cmdProxy(args []string) error {
 
 	// Standard output carries the connection: messages go to standard error.
 	ctx := context.Background()
-	ts, err := joinClient(ctx, "", *verbose)
-	if err != nil {
-		return err
-	}
-	defer ts.Close()
-
-	waitCtx, cancel := context.WithTimeout(ctx, *wait)
-	addr, err := waitForPeer(waitCtx, ts, st.Name)
-	cancel()
+	conn, err := newSharedClient().dial(ctx, st.Name, *wait)
 	if err != nil {
 		return fmt.Errorf("%w; job %s on %s may have ended ('alps stop %s' removes the session)", err, st.JobID, st.Cluster, st.Name)
 	}
-	dialCtx, cancel := context.WithTimeout(ctx, *wait)
-	conn, err := ts.Dial(dialCtx, "tcp", net.JoinHostPort(addr.String(), sessionPort))
-	cancel()
-	if err != nil {
-		return err
-	}
 	defer conn.Close()
-
-	// Copy until either side closes.
-	done := make(chan struct{}, 2)
-	go func() { io.Copy(conn, os.Stdin); done <- struct{}{} }()
-	go func() { io.Copy(os.Stdout, conn); done <- struct{}{} }()
-	<-done
+	splice(ctx, conn, conn, os.Stdout, os.Stdin)
 	return nil
 }
 

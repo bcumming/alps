@@ -9,7 +9,8 @@ The agent builds `alps-linux-<arch>` are the same source compiled for the cluste
 flowchart LR
     subgraph laptop [your machine]
         ssh --> proxy[alps proxy]
-        connect[alps connect]
+        proxy --> shared[alps tailnet]
+        connect[alps connect] --> shared
     end
     subgraph cluster
         slurm[Slurm and file systems]
@@ -20,7 +21,7 @@ flowchart LR
     connect -- "HTTPS" --> f7t[FirecREST]
     f7t -- "files, jobs" --> slurm
     slurm -. starts .-> job
-    proxy == "ssh over the tailnet" ==> agent
+    shared == "ssh over the tailnet" ==> agent
 ```
 
 There are two paths to the cluster:
@@ -35,7 +36,7 @@ The rest of this section:
 
 * [Life of a session][ref-design-lifecycle]: what `alps connect` does, and what the client records.
 * [The agent][ref-design-agent]: the ssh server in the job.
-* [How ssh reaches a session][ref-design-proxy]: the ssh options, the proxy and the tailnet.
+* [How ssh reaches a session][ref-design-proxy]: the ssh options, the proxy and the background process.
 * [Security][ref-design-security]: keys and secrets.
 
 [](){#ref-design-optimizations}

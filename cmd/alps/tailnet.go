@@ -2,8 +2,10 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
+	"net"
 	"net/netip"
 	"os"
 	"strings"
@@ -18,15 +20,16 @@ import (
 const sessionPort = "22"
 
 type tailnetOptions struct {
-	hostname  string // name to join under
-	dir       string // where the node's identity is stored
-	authKey   string // optional; without it a new node logs in through a browser
-	ephemeral bool   // remove the node from the tailnet when it goes offline
-	verbose   bool   // print the tailnet backend's log
+	hostname  string           // name to join under
+	dir       string           // where the node's identity is stored
+	authKey   string           // optional; without it a new node logs in through a browser
+	ephemeral bool             // remove the node from the tailnet when it goes offline
+	verbose   bool             // print the tailnet backend's log
+	login     func(url string) // called if the user must log in at a URL
 }
 
 // joinTailnet starts an in-process tailnet node and waits until it is
-// connected. A node with no stored identity and no auth key prints a login
+// connected. A node with no stored identity and no auth key reports a login
 // URL and waits for the user to complete the login.
 func joinTailnet(ctx context.Context, o tailnetOptions) (*tsnet.Server, error) {
 	// Do not upload this node's logs to Tailscale: they contain the names and
@@ -41,7 +44,7 @@ func joinTailnet(ctx context.Context, o tailnetOptions) (*tsnet.Server, error) {
 		Hostname:  o.hostname,
 		AuthKey:   o.authKey,
 		Ephemeral: o.ephemeral,
-		UserLogf:  loginURLPrinter(o.verbose),
+		UserLogf:  loginURLFinder(o.verbose, o.login),
 	}
 	if o.verbose {
 		s.Logf = log.Printf
@@ -53,9 +56,9 @@ func joinTailnet(ctx context.Context, o tailnetOptions) (*tsnet.Server, error) {
 	return s, nil
 }
 
-// loginURLPrinter returns a logger for tsnet's user-facing messages. Unless
-// verbose, it prints only the login URL, and prints each URL once.
-func loginURLPrinter(verbose bool) func(format string, args ...any) {
+// loginURLFinder returns a logger for tsnet's user-facing messages. It calls
+// login once for each login URL in them, and prints the messages if verbose.
+func loginURLFinder(verbose bool, login func(url string)) func(format string, args ...any) {
 	var mu sync.Mutex
 	seen := ""
 	return func(format string, args ...any) {
@@ -72,9 +75,13 @@ func loginURLPrinter(verbose bool) func(format string, args ...any) {
 		defer mu.Unlock()
 		if url != seen {
 			seen = url
-			fmt.Fprintf(os.Stderr, "To add this machine to your tailnet, log in at:\n\n    %s\n\n", url)
+			login(url)
 		}
 	}
+}
+
+func printLogin(url string) {
+	fmt.Fprintf(os.Stderr, "To add this machine to your tailnet, log in at:\n\n    %s\n\n", url)
 }
 
 // leaveTailnet removes the node from the tailnet at once and stops it.
@@ -89,26 +96,47 @@ func leaveTailnet(s *tsnet.Server) {
 	s.Close()
 }
 
-// waitForPeer waits until a node with the given name is online on the tailnet
-// and returns its address.
-func waitForPeer(ctx context.Context, s *tsnet.Server, hostname string) (netip.Addr, error) {
-	lc, err := s.LocalClient()
+// tsNode is the tailnet node of this machine.
+type tsNode struct{ *tsnet.Server }
+
+// address returns the address of the node with the given name, if it is online.
+func (n tsNode) address(ctx context.Context, name string) (addr netip.Addr, online bool, err error) {
+	lc, err := n.LocalClient()
 	if err != nil {
-		return netip.Addr{}, err
+		return addr, false, err
 	}
-	for {
-		st, err := lc.Status(ctx)
-		if err != nil {
-			return netip.Addr{}, err
+	st, err := lc.Status(ctx)
+	if err != nil {
+		return addr, false, err
+	}
+	if st.BackendState == "NeedsLogin" {
+		return addr, false, errors.New("this machine's login to the tailnet has ended; run 'alps tailnet --stop' and try again to log in")
+	}
+	for _, p := range st.Peer {
+		if p.HostName == name && p.Online && len(p.TailscaleIPs) > 0 {
+			return p.TailscaleIPs[0], true, nil
 		}
-		for _, p := range st.Peer {
-			if p.HostName == hostname && p.Online && len(p.TailscaleIPs) > 0 {
-				return p.TailscaleIPs[0], nil
-			}
+	}
+	return addr, false, nil
+}
+
+func (n tsNode) online(ctx context.Context, name string) (bool, error) {
+	_, online, err := n.address(ctx, name)
+	return online, err
+}
+
+func (n tsNode) dial(ctx context.Context, name string) (net.Conn, error) {
+	for {
+		addr, online, err := n.address(ctx, name)
+		if online {
+			return n.Dial(ctx, "tcp", net.JoinHostPort(addr.String(), sessionPort))
+		}
+		if err != nil && ctx.Err() == nil {
+			return nil, err
 		}
 		select {
 		case <-ctx.Done():
-			return netip.Addr{}, fmt.Errorf("no node named %q came online on the tailnet", hostname)
+			return nil, fmt.Errorf("no node named %q came online on the tailnet", name)
 		case <-time.After(time.Second):
 		}
 	}

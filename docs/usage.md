@@ -47,7 +47,6 @@ The session keeps running until the job's time limit.
 | `--auth-key-file`, `-k` | file with the auth key for the job | `~/.config/alps/auth-key` |
 | `--client-auth-key-file` | join your machine to the tailnet with this auth key instead of a browser login | browser login |
 | `--agent-binary` | agent build to copy to the cluster | found beside `alps` |
-| `--verbose`, `-v` | print the tailnet log | off |
 
 Without `--session`, the name is that of the configuration, or a generated one such as `daint-3f9a`.
 A name is made of lower-case letters, digits and `-`, at most 63 characters.
@@ -102,11 +101,8 @@ Shells and commands run inside the job's allocation, with the job's environment:
 Forwarding a port of the compute node to your machine (`-L`) works.
 Remote forwarding (`-R`), ssh agent forwarding and X11 forwarding are not supported.
 
-[](){#ref-usage-one-connection}
-!!! warning "Known issue: one connection at a time"
-    A second `alps ssh`, `scp` or `alps connect` while a connection is open can freeze both, also if they are for different sessions.
-    Each one joins the tailnet with the same identity of your machine, and the tailnet delivers to only one of them.
-    To forward a port and use a shell at the same time, do both in one command: `alps ssh test -L 8000:localhost:8000`.
+You can have as many connections open as you like, to one or more sessions.
+They share a [background process][ref-design-shared], `alps tailnet`, which starts when it is needed and exits after 10 minutes without connections.
 
 [](){#ref-usage-plain-ssh}
 ### Plain ssh, scp and editors
@@ -157,6 +153,7 @@ On your machine:
 | `~/.config/alps/auth-key` | Tailscale auth key for jobs |
 | `~/.config/cscs/api-keys/default.env` | CSCS API keys |
 | `~/.local/state/alps/tsnet/` | this machine's tailnet login |
+| `~/.local/state/alps/tailnet.log` | log of the background process; `tailnet.sock` and `tailnet.lock` belong to it too |
 | `~/.local/state/alps/sessions/<session>/` | the session's private key, the agent's host key and the job details |
 | `~/.local/state/alps/ssh_config` | ssh entries for the running sessions |
 

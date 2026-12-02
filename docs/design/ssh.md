@@ -13,11 +13,34 @@ StrictHostKeyChecking yes
 HostKeyAlias          <session>
 ```
 
-`alps proxy <session>` joins the tailnet with the machine's stored login, waits up to 30 seconds for the session's node to be online, connects to its port 22, and copies between that connection and standard input and output.
+`alps proxy <session>` asks the [background process][ref-design-shared] for a connection to port 22 of the session's node, and copies between that and standard input and output.
+The process waits up to 30 seconds for the node to be online.
 
-The tailnet node is part of the `alps` process, built with Tailscale's `tsnet` library.
+The tailnet nodes are part of `alps`, built with Tailscale's `tsnet` library.
 Nothing is installed and no network interface is created, on either side.
 Tailscale connects the two nodes directly when it can, and through its relays when it cannot.
 
 `alps setup-ssh` writes the same options as one `Host` block for each running session to `~/.local/state/alps/ssh_config`, and adds an `Include` of that file at the top of `~/.ssh/config`.
 The file is rewritten by `connect`, `status` and `stop`.
+
+[](){#ref-design-shared}
+## The background process
+
+Your machine has one identity on the tailnet, and only one process can use it at a time.
+With two, the traffic for both goes to one of them, and both freeze.
+So one process, `alps tailnet`, holds the tailnet node, and `connect` and `proxy` use it through a unix socket.
+
+* **Start.** A command that cannot connect to the socket starts the process, detached from the terminal, and tries again.
+  If several do so at once, a lock file lets one of the new processes live.
+* **End.** It exits after 10 minutes without connections.
+  If it is killed, its connections are lost, and the next command starts a new one.
+* **Login.** If your machine has to log in, the process passes the login URL to the command that waits for it, which prints it.
+* **Requests.** Each is one connection with one line of JSON: `join`, `online`, `dial` or `stop`.
+  After the answer to `dial`, the connection carries the ssh traffic.
+
+The socket and its directory are accessible only to you.
+Someone who can use the socket can reach the nodes of your tailnet, but still needs a session's key to log in to it.
+
+`alps tailnet --stop` ends the process, with all connections.
+A process that is running does not change when you install a new version of `alps`: stop it to use the new one.
+To see the log of the tailnet library, stop it and run `alps tailnet --verbose` in a terminal of its own.

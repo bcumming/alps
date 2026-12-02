@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"maps"
-	"net"
 	"os"
 	"os/signal"
 	"slices"
@@ -18,7 +17,6 @@ import (
 
 	"github.com/spf13/pflag"
 	"golang.org/x/crypto/ssh"
-	"tailscale.com/tsnet"
 )
 
 const (
@@ -118,7 +116,6 @@ func connectFlags() *pflag.FlagSet {
 	fs.String("client-auth-key-file", "", "join this machine to the tailnet with this auth key instead of a browser login")
 	fs.String("agent-binary", "", "agent build to copy to the cluster (default: found beside this program)")
 	fs.DurationP("wait", "w", 0, "give up, and cancel the job, if the session has not started after this long (default: wait until it starts)")
-	fs.BoolP("verbose", "v", false, "print the tailnet backend's log")
 	fs.Usage = func() {
 		fmt.Fprintf(os.Stderr, "usage: alps connect [flags]\n\nstarts a session: submits a job, waits until it runs, and exits.\nuse the session with 'alps ssh <session>'.\n\n%s", fs.FlagUsages())
 	}
@@ -135,7 +132,6 @@ func cmdConnect(args []string) error {
 	clientKeyFile, _ := fs.GetString("client-auth-key-file")
 	agentFlag, _ := fs.GetString("agent-binary")
 	wait, _ := fs.GetDuration("wait")
-	verbose, _ := fs.GetBool("verbose")
 
 	cfg, err := loadConfig(configPath())
 	if err != nil {
@@ -184,11 +180,10 @@ func cmdConnect(args []string) error {
 	// Join the tailnet before submitting: a first run needs a browser login,
 	// and that should not happen while a job waits.
 	progress("joining the tailnet")
-	ts, err := joinClient(ctx, clientAuthKey, verbose)
-	if err != nil {
+	tailnet := newSharedClient()
+	if err := tailnet.join(ctx, clientAuthKey); err != nil {
 		return err
 	}
-	defer ts.Close()
 
 	keys, err := newSession(o.session, authKey)
 	if err != nil {
@@ -212,7 +207,7 @@ func cmdConnect(args []string) error {
 	}
 	progress("submitted job %s", job)
 
-	started, err := waitForSession(ctx, ts, r, o.session, job, keys, wait)
+	started, err := waitForSession(ctx, tailnet, r, o.session, job, keys, wait)
 	if err != nil {
 		// Do not leave a job, or the session file with its auth key, behind.
 		progress("cancelling job %s", job)
@@ -240,17 +235,6 @@ func cmdConnect(args []string) error {
 	}
 	fmt.Printf("connection %s established\n\n    alps ssh %s\n\n", st.Name, st.Name)
 	return nil
-}
-
-// joinClient joins this machine to the tailnet with its stored identity.
-func joinClient(ctx context.Context, authKey string, verbose bool) (*tsnet.Server, error) {
-	machine, _ := os.Hostname()
-	return joinTailnet(ctx, tailnetOptions{
-		hostname: "alps-client-" + machine,
-		dir:      clientTailnetDir(),
-		authKey:  authKey,
-		verbose:  verbose,
-	})
 }
 
 // authKeyError explains what the auth key for the job is for: a new user has
@@ -293,32 +277,26 @@ func agentToInstall(ctx context.Context, r *remote, path string) (*agentBuild, e
 // waitForSession waits until the job's agent is on the tailnet and accepts
 // the session key, and returns the time at which it did. It fails if the job
 // leaves the queue first.
-func waitForSession(ctx context.Context, ts *tsnet.Server, r *remote, name, job string, keys sessionKeys, limit time.Duration) (time.Time, error) {
+func waitForSession(ctx context.Context, tailnet *sharedClient, r *remote, name, job string, keys sessionKeys, limit time.Duration) (time.Time, error) {
 	if limit > 0 {
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(ctx, limit)
 		defer cancel()
 	}
-	lc, err := ts.LocalClient()
-	if err != nil {
-		return time.Time{}, err
-	}
 	const queueCheckInterval = 15 * time.Second
 	lastState := ""
 	nextQueueCheck := time.Now() // check at once: reports the job as pending
 	for {
-		st, err := lc.Status(ctx)
+		online, err := tailnet.online(ctx, name)
 		if err != nil {
 			return time.Time{}, waitError(ctx, err)
 		}
-		for _, p := range st.Peer {
-			if p.HostName == name && p.Online && len(p.TailscaleIPs) > 0 {
-				progress("connecting to %s", name)
-				if err := checkSession(ctx, ts, name, p.TailscaleIPs[0].String(), keys); err != nil {
-					return time.Time{}, waitError(ctx, err)
-				}
-				return time.Now(), nil
+		if online {
+			progress("connecting to %s", name)
+			if err := checkSession(ctx, tailnet, name, keys); err != nil {
+				return time.Time{}, waitError(ctx, err)
 			}
+			return time.Now(), nil
 		}
 		if !time.Now().Before(nextQueueCheck) {
 			// A failed check is not an error: FirecREST may be briefly out of
@@ -373,7 +351,7 @@ func waitError(ctx context.Context, err error) error {
 // to confirm that the session is usable. The agent's node appears on the
 // tailnet shortly before its ssh server listens, so a refused connection is
 // retried.
-func checkSession(ctx context.Context, ts *tsnet.Server, name, addr string, keys sessionKeys) error {
+func checkSession(ctx context.Context, tailnet *sharedClient, name string, keys sessionKeys) error {
 	clientKey, err := ssh.ParsePrivateKey([]byte(keys.clientPrivate))
 	if err != nil {
 		return err
@@ -385,13 +363,12 @@ func checkSession(ctx context.Context, ts *tsnet.Server, name, addr string, keys
 	deadline := time.Now().Add(30 * time.Second)
 	for {
 		err := func() error {
-			dialCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
-			defer cancel()
-			conn, err := ts.Dial(dialCtx, "tcp", net.JoinHostPort(addr, sessionPort))
+			conn, err := tailnet.dial(ctx, name, 10*time.Second)
 			if err != nil {
 				return err
 			}
 			defer conn.Close()
+			conn.SetDeadline(time.Now().Add(10 * time.Second))
 			sshConn, _, _, err := ssh.NewClientConn(conn, name, &ssh.ClientConfig{
 				User:            "alps",
 				Auth:            []ssh.AuthMethod{ssh.PublicKeys(clientKey)},

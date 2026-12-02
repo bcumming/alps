@@ -19,8 +19,7 @@ other there. The job is submitted through
 do not need ssh access to the cluster. A session survives a closed laptop or a
 change of network, and lasts until the job's time limit.
 
-Status: tested end to end on Daint only. Use one connection at a time: a second
-`alps ssh`, `scp` or `alps connect` while one is open can freeze both.
+Status: tested end to end on Daint only.
 
 ## Build
 
@@ -201,6 +200,7 @@ On your machine:
 | `~/.config/alps/auth-key` | Tailscale auth key for jobs |
 | `~/.config/cscs/api-keys/default.env` | CSCS API keys |
 | `~/.local/state/alps/tsnet/` | this machine's tailnet login |
+| `~/.local/state/alps/tailnet.log` | log of the background process |
 | `~/.local/state/alps/sessions/<session>/` | the session's private key, the agent's host key and the job details |
 | `~/.local/state/alps/ssh_config` | ssh entries for the running sessions, used by `alps setup-ssh` |
 
@@ -227,5 +227,7 @@ you, is uploaded through FirecREST and is never part of the job script.
   in the [Developer Portal](https://developer.cscs.ch).
 - **`alps ssh` waits, then reports that no node came online.** The job has
   probably ended. Remove the session with `alps stop <session>`.
-- **More detail.** `alps connect --verbose` and `alps proxy --verbose
-  <session>` print the tailnet library's log.
+- **More detail.** All connections go through a background process, `alps
+  tailnet`, which exits when it is not used. Its log is in
+  `~/.local/state/alps/tailnet.log`. For the tailnet library's log, run `alps
+  tailnet --stop`, and then `alps tailnet --verbose` in a terminal of its own.

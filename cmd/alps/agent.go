@@ -65,6 +65,7 @@ func cmdAgent(args []string) error {
 		authKey:   sess.AuthKey,
 		ephemeral: true,
 		verbose:   *verbose,
+		login:     printLogin,
 	})
 	if err != nil {
 		return err

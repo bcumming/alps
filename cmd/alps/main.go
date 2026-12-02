@@ -1,5 +1,5 @@
 // alps starts interactive sessions on Alps compute nodes over a tailnet.
-// See DESIGN.md and interface.md.
+// See docs/design.
 package main
 
 import (
@@ -20,6 +20,7 @@ on your machine:
 
 used by alps itself:
   proxy        ssh ProxyCommand: connect stdin and stdout to a session
+  tailnet      connect this machine to the tailnet, in the background
   agent        run in the job on the compute node and serve the session
 
 run 'alps <command> -h' for the flags of a command.
@@ -52,6 +53,8 @@ func main() {
 		err = cmdSetupSSH(args)
 	case "proxy":
 		err = cmdProxy(args)
+	case "tailnet":
+		err = cmdTailnet(args)
 	case "agent":
 		err = cmdAgent(args)
 	case "-h", "--help", "help":
