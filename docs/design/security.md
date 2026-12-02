@@ -17,6 +17,8 @@ The agent is reachable by every node on your tailnet, so it does not rely on the
   They stay on your machine: `alps` refuses a key file that other users have access to, sends the keys only to the CSCS identity provider, and uses the access tokens it gets, which last 5 minutes, only for FirecREST.
 * **The auth key** is the one long-lived secret on the cluster side, and exists there only between submission and the agent's start.
   Make it ephemeral, so that nodes it creates are removed when they go offline.
+* **Private files.**
+  `alps` refuses to read the auth key, the API keys and its own records of sessions if other users have access to the file.
 * **Logs.**
   Uploading of the tailnet node's logs to Tailscale is disabled: they contain the names and addresses of the machines.
 * **Names.**

@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"maps"
 	"os"
 	"os/signal"
@@ -297,6 +298,9 @@ func cmdConnect(args []string) error {
 // authKeyError explains what the auth key for the job is for: a new user has
 // none yet.
 func authKeyError(err error) error {
+	if !errors.Is(err, fs.ErrNotExist) {
+		return fmt.Errorf("the Tailscale auth key for the job: %w", err)
+	}
 	return fmt.Errorf(`no Tailscale auth key for the job: %w
 
 The job joins your tailnet with this key, because nobody can log in through a

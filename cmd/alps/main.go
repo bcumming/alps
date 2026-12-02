@@ -38,6 +38,13 @@ func main() {
 		fmt.Fprint(os.Stderr, usage)
 		os.Exit(2)
 	}
+	// The agent keeps no files in the home directory.
+	if os.Args[1] != "agent" {
+		if err := checkHome(); err != nil {
+			fmt.Fprintf(os.Stderr, "alps: %v\n", err)
+			os.Exit(1)
+		}
+	}
 	var err error
 	switch cmd, args := os.Args[1], os.Args[2:]; cmd {
 	case "connect":

@@ -88,7 +88,7 @@ func writeSSHConfig() error {
 	if err := os.MkdirAll(stateDir(), 0o700); err != nil {
 		return err
 	}
-	return os.WriteFile(sshConfigPath(), []byte(b.String()), 0o600)
+	return writeFile(sshConfigPath(), []byte(b.String()), 0o600)
 }
 
 // Options of ssh that take a value, from ssh(1). The value is either the rest
@@ -236,11 +236,7 @@ func cmdSetupSSH(args []string) error {
 	if err := writeSSHConfig(); err != nil {
 		return err
 	}
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return err
-	}
-	changed, err := addInclude(filepath.Join(home, ".ssh", "config"), sshConfigPath())
+	changed, err := addInclude(filepath.Join(homeDir(), ".ssh", "config"), sshConfigPath())
 	if err != nil {
 		return err
 	}
@@ -282,12 +278,7 @@ func addInclude(config, target string) (bool, error) {
 	if len(old) > 0 {
 		content += "\n" + string(old)
 	}
-	tmp := config + ".alps-new"
-	if err := os.WriteFile(tmp, []byte(content), mode); err != nil {
-		return false, err
-	}
-	if err := os.Rename(tmp, config); err != nil {
-		os.Remove(tmp)
+	if err := writeFile(config, []byte(content), mode); err != nil {
 		return false, err
 	}
 	return true, nil

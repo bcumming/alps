@@ -39,7 +39,7 @@ func cmdAgent(args []string) error {
 			return fmt.Errorf("the session on standard input: %w", err)
 		}
 	} else {
-		if err := readPrivate(*sessionPath, &sess); err != nil {
+		if err := readPrivateJSON(*sessionPath, &sess); err != nil {
 			return err
 		}
 		// The file holds the auth key, so it should not outlive its one use.

@@ -62,15 +62,6 @@ func checkSessionName(name string) error {
 	return nil
 }
 
-// stateDir is where the client keeps its tailnet identity and its sessions.
-func stateDir() string {
-	if dir := os.Getenv("XDG_STATE_HOME"); dir != "" {
-		return filepath.Join(dir, "alps")
-	}
-	home, _ := os.UserHomeDir()
-	return filepath.Join(home, ".local", "state", "alps")
-}
-
 func sessionDir(name string) string     { return filepath.Join(stateDir(), "sessions", name) }
 func sessionKeyPath(name string) string { return filepath.Join(sessionDir(name), "key") }
 func sessionKnownHostsPath(name string) string {
@@ -96,7 +87,11 @@ func saveSession(st sessionState, keys sessionKeys) error {
 	if err := os.WriteFile(sessionKnownHostsPath(st.Name), []byte(knownHosts), 0o600); err != nil {
 		return err
 	}
-	return writePrivate(filepath.Join(dir, "session.json"), st)
+	data, err := json.MarshalIndent(st, "", "  ")
+	if err != nil {
+		return err
+	}
+	return writeFile(filepath.Join(dir, "session.json"), append(data, '\n'), 0o600)
 }
 
 func removeSession(name string) error { return os.RemoveAll(sessionDir(name)) }
@@ -107,7 +102,7 @@ func loadSession(name string) (sessionState, error) {
 	if err := checkSessionName(name); err != nil {
 		return st, err
 	}
-	err := readPrivate(filepath.Join(sessionDir(name), "session.json"), &st)
+	err := readPrivateJSON(filepath.Join(sessionDir(name), "session.json"), &st)
 	return st, err
 }
 
@@ -197,46 +192,9 @@ func newSession(hostname, authKey string) (sessionKeys, error) {
 	}, nil
 }
 
-// writePrivate writes v as JSON to a new file only the owner can read.
-func writePrivate(path string, v any) error {
-	data, err := json.MarshalIndent(v, "", "  ")
-	if err != nil {
-		return err
-	}
-	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
-	if err != nil {
-		return err
-	}
-	if _, err := f.Write(append(data, '\n')); err != nil {
-		f.Close()
-		return err
-	}
-	return f.Close()
-}
-
-// readPrivate reads a JSON file written by writePrivate, and refuses a file
-// that other users can read.
-func readPrivate(path string, v any) error {
-	info, err := os.Stat(path)
-	if err != nil {
-		return err
-	}
-	if info.Mode().Perm()&0o077 != 0 {
-		return fmt.Errorf("%s is readable by other users (mode %o); it must be private to its owner", path, info.Mode().Perm())
-	}
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return err
-	}
-	if err := json.Unmarshal(data, v); err != nil {
-		return fmt.Errorf("%s: %w", path, err)
-	}
-	return nil
-}
-
 // readAuthKey reads a tailnet auth key from a file.
 func readAuthKey(path string) (string, error) {
-	data, err := os.ReadFile(path)
+	data, err := readPrivate(path)
 	if err != nil {
 		return "", err
 	}

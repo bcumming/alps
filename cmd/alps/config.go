@@ -45,14 +45,6 @@ type configSession struct {
 	} `yaml:"container"`
 }
 
-func configDir() string {
-	if dir := os.Getenv("XDG_CONFIG_HOME"); dir != "" {
-		return filepath.Join(dir, "alps")
-	}
-	home, _ := os.UserHomeDir()
-	return filepath.Join(home, ".config", "alps")
-}
-
 func configPath() string         { return filepath.Join(configDir(), "sessions.yaml") }
 func defaultAuthKeyPath() string { return filepath.Join(configDir(), "auth-key") }
 
@@ -86,15 +78,6 @@ func (c configFile) session(name string) (configSession, error) {
 		return configSession{}, fmt.Errorf("no configuration named %q: %s defines none", name, configPath())
 	}
 	return configSession{}, fmt.Errorf("no configuration named %q in %s: it defines %s", name, configPath(), strings.Join(names, ", "))
-}
-
-// expandHome replaces a leading "~/" with the user's home directory.
-func expandHome(path string) string {
-	if rest, ok := strings.CutPrefix(path, "~/"); ok {
-		home, _ := os.UserHomeDir()
-		return filepath.Join(home, rest)
-	}
-	return path
 }
 
 // parseTimeLimit reads a time limit such as 10m, 3h, 1h30m or 2d.
