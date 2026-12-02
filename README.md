@@ -242,8 +242,8 @@ you, is sent through FirecREST or ssh and is never part of the job script.
 - **`connect` reports that the job ended before its agent joined the
   tailnet.** The message includes the end of the job's output. An expired auth
   key is a likely cause.
-- **`connect` reports that FirecREST is unhealthy.** It waits about 3 minutes for
-  that to pass. If it takes longer, use `--via=ssh`.
+- **`connect` reports an error of FirecREST.** It tries again for up to 3 minutes.
+  If it takes longer, use `--via=ssh`.
 - **`connect` reports that the application is not subscribed.** Each platform
   has its own FirecREST: subscribe your application to the one for the cluster
   in the [Developer Portal](https://developer.cscs.ch).

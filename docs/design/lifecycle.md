@@ -65,8 +65,8 @@ sequenceDiagram
 
 If anything fails after the job is submitted, or you press ++ctrl+c++, the job is cancelled and its directory on the cluster removed.
 
-A submission is never repeated after an error, because it may have reached Slurm.
-If it did, the job ends at once: its `agent.json` is gone.
+After an error, a submission is repeated only if it did not reach Slurm.
+If it did in spite of that, the job ends at once: its `agent.json` is gone.
 
 [](){#ref-design-via}
 ## FirecREST and ssh
@@ -75,7 +75,7 @@ The code that installs the agent and works with the job is behind one interface,
 
 | | `f7t` | `ssh` |
 |---|---|---|
-| Code | `f7tremote.go`, `firecrest.go` | `sshremote.go` |
+| Code | `f7tremote.go`, package `internal/firecrest` | `sshremote.go` |
 | Each step | HTTP requests for files and jobs | one shell script on the login node, run with the system `ssh` |
 | Agent | uploaded in [parts][ref-design-agent-install], installed by the job | copied in one piece, installed at once |
 | `agent.json` | uploaded file | standard input of the script |
@@ -86,14 +86,7 @@ The job script is the same, except for the installation of the agent.
 `alps` does not change from one to the other by itself.
 After a failed submission that could start a second job.
 
-### Limits of FirecREST
-
-FirecREST checks its connection to the cluster every two minutes, and after a failed check refuses all requests until the next one, with status 503 and the word "unhealthy".
-These requests had no effect, so the client repeats them, also a submission, for about 3 minutes.
-
-The API gateway limits the number of requests per minute, to a number that depends on the application of the API keys: about 10 was measured.
-`alps connect` needs 6 requests to submit a job, or 8 if it installs the agent, and 4 a minute while it waits.
-At the limit the client waits for the next minute, as the gateway asks, except when it checks the job's state: then it skips the check.
+See [FirecREST][ref-design-firecrest] for how its errors are handled.
 
 [](){#ref-design-agent-install}
 ## Installing the agent with FirecREST

@@ -16,22 +16,28 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"alps/internal/firecrest"
 )
 
 // fakeFirecrest is a FirecREST server for the cluster daint and the user
 // alice. The files are real files, in a temporary directory.
 type fakeFirecrest struct {
 	*httptest.Server
-	root     string // stands for / on the cluster
-	expires  int    // lifetime of a token, in seconds
-	tokens   int    // number of tokens given out
-	requests []string
-	job      jobDescription // the last job submitted
-	state    string         // its state; "" if it is not known
-	canceled bool
+	root      string // stands for / on the cluster
+	expires   int    // lifetime of a token, in seconds
+	tokens    int    // number of tokens given out
+	requests  []string
+	job       firecrest.JobDescription // the last job submitted
+	state     string                   // its state; "" if it is not known
+	canceled  bool
+	submitted int // number of jobs submitted
 
 	// fail returns the status and body to fail a request with, or 0.
 	fail func(r *http.Request) (int, string)
+	// lose returns the status and body to answer with after a request was
+	// carried out, or 0.
+	lose func(r *http.Request) (int, string)
 }
 
 func newFakeFirecrest(t *testing.T) (*fakeFirecrest, *f7tRemote) {
@@ -42,13 +48,23 @@ func newFakeFirecrest(t *testing.T) (*fakeFirecrest, *f7tRemote) {
 	if err := os.MkdirAll(f.local("/users/alice"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	return f, f.remote("secret")
+	return f, f.remote()
 }
 
-func (f *fakeFirecrest) remote(secret string) *f7tRemote {
-	api := newFirecrest(f.URL+"/api", f.URL+"/token", "daint", apiKeys{id: "id", secret: secret, source: "test"})
-	api.pause = time.Millisecond
-	return &f7tRemote{host: "daint", arch: "arm64", api: api}
+func quick(p firecrest.Policy) firecrest.Policy {
+	for kind, rule := range p.On {
+		p = p.With(kind, firecrest.Rule{Retries: rule.Retries, Pause: time.Millisecond, Max: time.Millisecond})
+	}
+	return p
+}
+
+func (f *fakeFirecrest) remote() *f7tRemote {
+	api := firecrest.New(firecrest.Config{BaseURL: f.URL + "/api", TokenURL: f.URL + "/token", System: "daint",
+		ClientID: "id", ClientSecret: "secret", KeySource: "test"})
+	r := newF7TRemote("daint", "arm64", api)
+	// The same policies, without the long pauses.
+	r.steps, r.cancels, r.lookAgain = api.With(quick(stepPolicy)), api.With(quick(cancelPolicy)), time.Millisecond
+	return r
 }
 
 func (f *fakeFirecrest) local(path string) string { return filepath.Join(f.root, path) }
@@ -84,6 +100,12 @@ func (f *fakeFirecrest) serve(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	if f.lose != nil {
+		if status, body := f.lose(r); status != 0 {
+			done := reply
+			reply = func(int, any) { done(status, json.RawMessage(body)) }
+		}
+	}
 	// The result of a file operation, with the errors of FirecREST.
 	result := func(status int, v any, err error) {
 		switch {
@@ -105,7 +127,7 @@ func (f *fakeFirecrest) serve(w http.ResponseWriter, r *http.Request) {
 		SourcePath string
 		Mode       string
 		Parent     bool
-		Job        jobDescription
+		Job        firecrest.JobDescription
 	}
 	if strings.HasPrefix(r.Header.Get("Content-Type"), "application/json") {
 		json.NewDecoder(r.Body).Decode(&body)
@@ -146,7 +168,14 @@ func (f *fakeFirecrest) serve(w http.ResponseWriter, r *http.Request) {
 		result(204, nil, os.WriteFile(filepath.Join(path, header.Filename), data, 0o644))
 	case "POST /compute/daint/jobs":
 		f.job = body.Job
+		f.submitted++
 		reply(201, obj{"jobId": "4242"})
+	case "GET /compute/daint/jobs":
+		jobs := []obj{{"jobId": "17", "status": obj{"state": "COMPLETED"}}} // an earlier one
+		if f.submitted > 0 && r.URL.Query().Get("name") == f.job.Name {
+			jobs = append(jobs, obj{"jobId": "4242", "status": obj{"state": "PENDING"}})
+		}
+		reply(200, obj{"jobs": jobs})
 	case "GET /compute/daint/jobs/4242":
 		if f.state == "" {
 			reply(404, obj{"message": "Job not found."})
@@ -177,7 +206,7 @@ func TestF7TRemote(t *testing.T) {
 	// A stand-in for the agent that does not compress, and so needs several
 	// parts. The shell stops reading it at the exit.
 	build := filepath.Join(t.TempDir(), "agent")
-	noise := make([]byte, 2*maxUpload+1000)
+	noise := make([]byte, 2*firecrest.MaxUpload+1000)
 	rand.New(rand.NewSource(1)).Read(noise)
 	os.WriteFile(build, append([]byte("#!/bin/sh\necho \"agent: $*\"\nexit 0\n"), noise...), 0o600)
 	agent, err := agentToInstall(ctx, r, r.arch, build)
@@ -219,7 +248,7 @@ func TestF7TRemote(t *testing.T) {
 	}
 	script := f.job.Script
 	f.job.Script = ""
-	want := jobDescription{
+	want := firecrest.JobDescription{
 		Name: "alps-test", Account: "csstaff", Partition: "debug", TimeLimit: 30,
 		WorkingDirectory: "/users/alice", StandardOutput: testSessionDir + "/job-%j.out",
 	}
@@ -316,39 +345,79 @@ func TestF7TRemote(t *testing.T) {
 	}
 }
 
-// TestSubmitFailure checks that a failure at any step leaves no files, and
-// that a job is never submitted twice.
+// TestSubmitFailure checks that a failure at any step leaves no files.
 func TestSubmitFailure(t *testing.T) {
-	for _, failing := range []string{"ops/chmod", "ops/upload", "/jobs"} {
+	for failing, wantSubmissions := range map[string]int{"ops/chmod": 0, "ops/upload": 0, "/jobs": 3} {
 		f, r := newFakeFirecrest(t)
 		f.fail = func(r *http.Request) (int, string) {
-			if strings.HasSuffix(r.URL.Path, failing) {
+			if r.Method != "GET" && strings.HasSuffix(r.URL.Path, failing) {
 				return 504, `{"message":"timeout"}`
 			}
 			return 0, ""
 		}
 		_, err := r.submit(context.Background(), jobOptions{name: "test", minutes: 30, partition: "debug"}, []byte("tskey"))
-		if err == nil || !strings.Contains(err.Error(), "timeout") {
+		if err == nil || !strings.Contains(err.Error(), "timeout") || !strings.Contains(err.Error(), "--via ssh") {
 			t.Errorf("%s fails: submit returned %v", failing, err)
 		}
 		if _, err := os.Stat(f.local(testSessionDir)); !os.IsNotExist(err) {
 			t.Errorf("%s fails: the session directory was left behind", failing)
 		}
-		submissions := 0
-		for _, call := range f.requests {
-			if call == "POST /compute/daint/jobs" {
-				submissions++
-			}
-		}
-		if want := map[bool]int{true: 1, false: 0}[failing == "/jobs"]; submissions != want {
-			t.Errorf("%s fails: %d submissions, want %d", failing, submissions, want)
+		if got := f.count("POST /compute/daint/jobs"); got != wantSubmissions {
+			t.Errorf("%s fails: %d submissions, want %d", failing, got, wantSubmissions)
 		}
 	}
 }
 
-// TestUnhealthy checks that a submission that FirecREST refused because of its
-// own state is repeated: it did not reach Slurm.
-func TestUnhealthy(t *testing.T) {
+func (f *fakeFirecrest) count(call string) int {
+	n := 0
+	for _, c := range f.requests {
+		if c == call {
+			n++
+		}
+	}
+	return n
+}
+
+// TestSubmitUncertain checks that a submission with an unclear result gives one
+// job, whether or not it reached Slurm.
+func TestSubmitUncertain(t *testing.T) {
+	o := jobOptions{name: "test", minutes: 30, partition: "debug"}
+	once := func(status int, message string) func(*http.Request) (int, string) {
+		done := false
+		return func(r *http.Request) (int, string) {
+			if r.Method == "POST" && strings.HasSuffix(r.URL.Path, "/jobs") && !done {
+				done = true
+				return status, `{"message":"` + message + `"}`
+			}
+			return 0, ""
+		}
+	}
+
+	// The job was submitted, but the answer was lost.
+	f, r := newFakeFirecrest(t)
+	f.lose = once(424, "Unable to establish SSH connection.")
+	if id, err := r.submit(context.Background(), o, nil); err != nil || id != "4242" || f.submitted != 1 {
+		t.Errorf("answer lost: submit = %q, %v, %d jobs", id, err, f.submitted)
+	}
+
+	// The submission did not get through.
+	f, r = newFakeFirecrest(t)
+	f.fail = once(424, "Unable to establish SSH connection.")
+	if id, err := r.submit(context.Background(), o, nil); err != nil || id != "4242" || f.submitted != 1 {
+		t.Errorf("request lost: submit = %q, %v, %d jobs", id, err, f.submitted)
+	}
+
+	// sbatch refused the job: that is final.
+	f, r = newFakeFirecrest(t)
+	f.fail = once(500, "sbatch: error: invalid partition")
+	if _, err := r.submit(context.Background(), o, nil); err == nil || !strings.Contains(err.Error(), "invalid partition") || f.count("POST /compute/daint/jobs") != 1 {
+		t.Errorf("job refused: %v after %d submissions", err, f.count("POST /compute/daint/jobs"))
+	}
+}
+
+// TestFlaky checks that steps get past the failures of FirecREST that pass by
+// themselves, and that a job is cancelled in spite of them.
+func TestFlaky(t *testing.T) {
 	f, r := newFakeFirecrest(t)
 	refused := 0
 	f.fail = func(r *http.Request) (int, string) {
@@ -367,12 +436,25 @@ func TestUnhealthy(t *testing.T) {
 	f.fail = func(r *http.Request) (int, string) {
 		if r.Method == "DELETE" && strings.HasSuffix(r.URL.Path, "/4242") && failed < 2 {
 			failed++
-			return 500, `{"message":"Unable to establish SSH connection."}`
+			return 500, `{"message":"Error executing Slurm command."}`
 		}
 		return 0, ""
 	}
 	if err := r.cancel(context.Background(), "test", "4242"); err != nil || !f.canceled {
 		t.Errorf("cancel: %v, canceled=%v", err, f.canceled)
+	}
+
+	// The job is cancelled even if the files cannot be removed.
+	f, r = newFakeFirecrest(t)
+	f.state = "RUNNING"
+	f.fail = func(r *http.Request) (int, string) {
+		if strings.HasSuffix(r.URL.Path, "/userinfo") {
+			return 424, `{"message":"Unable to establish SSH connection."}`
+		}
+		return 0, ""
+	}
+	if err := r.cancel(context.Background(), "test", "4242"); err == nil || !f.canceled {
+		t.Errorf("cancel without a home directory: %v, canceled=%v", err, f.canceled)
 	}
 }
 
@@ -396,128 +478,5 @@ func TestSubmitInterrupted(t *testing.T) {
 	// The server may still be writing the upload that was interrupted.
 	if _, err := os.Stat(f.local(testSessionDir + "/agent.json")); err == nil {
 		t.Error("agent.json was left behind")
-	}
-}
-
-func TestFirecrestErrors(t *testing.T) {
-	ctx := context.Background()
-	f, r := newFakeFirecrest(t)
-
-	// Short-lived tokens are replaced.
-	f.expires = 1
-	for range 3 {
-		if _, _, err := r.api.userInfo(ctx); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if f.tokens != 3 {
-		t.Errorf("%d tokens for 3 requests, want 3", f.tokens)
-	}
-
-	// Wrong keys: the message names their source and not the secret.
-	_, _, err := f.remote("wrong-secret").api.userInfo(ctx)
-	if err == nil || !strings.Contains(err.Error(), "Invalid client") || strings.Contains(err.Error(), "wrong-secret") {
-		t.Errorf("wrong keys: %v", err)
-	}
-
-	const unhealthy = `{"errorType":"error","message":"The ssh service for the requested system (daint) is unhealthy."}`
-	count := 0
-	for _, tc := range []struct {
-		status    int
-		body      string
-		times     int // how often the request fails
-		wantCalls int
-		wantErr   string // "" if the request succeeds in the end
-	}{
-		{429, `{"message":"Message throttled out"}`, 1, 2, ""},
-		{502, `not json`, 4, 5, ""},
-		{502, `not json`, 99, 5, "Bad Gateway"},
-		{503, unhealthy, 11, 12, ""},
-		{503, unhealthy, 99, 12, "--via ssh"},
-		{403, `{"code":"900908","message":"Resource forbidden "}`, 9, 1, "not subscribed"},
-		{401, `{"message":"Invalid token"}`, 9, 1, "not accepted"},
-		{302, ``, 9, 1, "Found"},
-	} {
-		count = 0
-		f.fail = func(*http.Request) (int, string) {
-			if count++; count <= tc.times {
-				return tc.status, tc.body
-			}
-			return 0, ""
-		}
-		_, _, err := r.api.userInfo(ctx)
-		if count != tc.wantCalls {
-			t.Errorf("%d: %d requests, want %d", tc.status, count, tc.wantCalls)
-		}
-		if tc.wantErr == "" && err != nil || tc.wantErr != "" && (err == nil || !strings.Contains(err.Error(), tc.wantErr)) {
-			t.Errorf("%d: error %v, want %q", tc.status, err, tc.wantErr)
-		}
-	}
-}
-
-func TestRetryAfter(t *testing.T) {
-	for _, tc := range []struct {
-		retryAfter, date string
-		want             time.Duration
-	}{
-		{"", "", 0},
-		{"7", "", 7 * time.Second},
-		{"Wed, 02 Dec 2026 06:44:00 GMT", "Wed, 02 Dec 2026 06:43:19 GMT", 42 * time.Second},
-		{"Wed, 02 Dec 2026 06:44:00 GMT", "Wed, 02 Dec 2026 06:45:00 GMT", 0},
-		{"86400", "", 70 * time.Second},
-	} {
-		h := http.Header{}
-		h.Set("Retry-After", tc.retryAfter)
-		h.Set("Date", tc.date)
-		if got := retryAfter(h); got != tc.want {
-			t.Errorf("retryAfter(%q at %q) = %v, want %v", tc.retryAfter, tc.date, got, tc.want)
-		}
-	}
-
-	// A request that cannot wait that long fails at once.
-	f, r := newFakeFirecrest(t)
-	r.api.pause = time.Hour
-	f.fail = func(*http.Request) (int, string) { return 429, "{}" }
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	start := time.Now()
-	if _, _, err := r.api.userInfo(ctx); err == nil || time.Since(start) > 5*time.Second {
-		t.Errorf("throttled request with a deadline: %v after %v", err, time.Since(start))
-	}
-}
-
-func TestLoadAPIKeys(t *testing.T) {
-	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
-	t.Setenv("CSCS_CLIENT_ID", "")
-	t.Setenv("CSCS_CLIENT_SECRET", "")
-	if _, err := loadAPIKeys(""); err == nil {
-		t.Error("a missing key file was accepted")
-	}
-	path := apiKeysPath("default")
-	os.MkdirAll(filepath.Dir(path), 0o700)
-	write := func(content string) {
-		if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
-			t.Fatal(err)
-		}
-	}
-	write("# comment\nCSCS_CLIENT_ID=\nCSCS_CLIENT_SECRET=\n")
-	if _, err := loadAPIKeys(""); err == nil {
-		t.Error("empty keys were accepted")
-	}
-	write("# comment\nCSCS_CLIENT_ID=the-id\nexport CSCS_CLIENT_SECRET='a=b'\n")
-	if k, err := loadAPIKeys(""); err != nil || k.id != "the-id" || k.secret != "a=b" {
-		t.Errorf("loadAPIKeys: id %q, secret %q, %v", k.id, k.secret, err)
-	}
-	os.Chmod(path, 0o644)
-	if _, err := loadAPIKeys(""); err == nil || !strings.Contains(err.Error(), "chmod 600") {
-		t.Errorf("a key file that others can read: %v", err)
-	}
-	if _, err := loadAPIKeys("../default"); err == nil {
-		t.Error("a name that leaves the directory was accepted")
-	}
-	t.Setenv("CSCS_CLIENT_ID", "env-id")
-	t.Setenv("CSCS_CLIENT_SECRET", "env-secret")
-	if k, err := loadAPIKeys(""); err != nil || k.id != "env-id" {
-		t.Errorf("keys in the environment: id %q, %v", k.id, err)
 	}
 }

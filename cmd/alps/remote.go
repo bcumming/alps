@@ -15,6 +15,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"alps/internal/firecrest"
 )
 
 // remote is access to a cluster, to install the agent and to work with the job
@@ -72,8 +74,14 @@ func newRemote(cfg configFile, cluster, via string) (remote, error) {
 	if err != nil {
 		return nil, fmt.Errorf("%w; or use --via %s", err, viaSSH)
 	}
-	base := apiBase + "/" + info.platform + "/firecrest/v2"
-	return &f7tRemote{host: cluster, arch: info.arch, api: newFirecrest(base, tokenURL, cluster, keys)}, nil
+	return newF7TRemote(cluster, info.arch, firecrest.New(firecrest.Config{
+		BaseURL:      apiBase + "/" + info.platform + "/firecrest/v2",
+		TokenURL:     tokenURL,
+		System:       cluster,
+		ClientID:     keys.id,
+		ClientSecret: keys.secret,
+		KeySource:    keys.source,
+	})), nil
 }
 
 // clusterInfo is what cannot be asked of a cluster through FirecREST.

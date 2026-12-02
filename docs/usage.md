@@ -67,8 +67,8 @@ It cannot be the name of a running session, or of the cluster.
 | `ssh` | the login node | `ssh <cluster>` works, with your own ssh configuration |
 
 The session is the same in both cases.
-FirecREST sometimes refuses requests for a few minutes because its own connection to the cluster is "unhealthy".
-`alps` waits for that, at most 3 minutes; if it takes longer, use `--via=ssh`.
+FirecREST sometimes fails for a few minutes, mostly because of its own connection to the cluster.
+`alps` [tries again][ref-design-firecrest], for up to 3 minutes; if it takes longer, use `--via=ssh`.
 
 To change the default, set `via: ssh` in the [configuration file][ref-usage-config].
 `alps stop` uses the way in which the session was started, unless you give it `--via`.
