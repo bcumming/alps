@@ -22,7 +22,7 @@ The agent is reachable by every node on your tailnet, so it does not rely on the
 * **Logs.**
   Uploading of the tailnet node's logs to Tailscale is disabled: they contain the names and addresses of the machines.
 * **Names.**
-  A session name becomes a tailnet host name and part of file paths and shell commands, so it is restricted to a DNS label.
+  A session name becomes part of a tailnet host name, file paths and shell commands, so it is restricted to the characters of a DNS label.
   The names of the uenv, view, EDF and image are part of the job script, and are restricted to the characters that such names use.
 * **EDFs.**
   The copy of a local EDF is a file in the session's private directory.

@@ -13,14 +13,14 @@ sequenceDiagram
     participant T as tailnet
     C->>F: checksum of the installed agent
     C->>T: join
-    C->>C: make the session's keys
+    C->>C: make the session's keys, record the session
     C->>F: upload the agent if it differs, and agent.json
     C->>F: submit the job
     F-->>A: job starts
-    A->>T: join as the session name
+    A->>T: join as alps-<session>-<random>
     C->>T: wait for a node with that name
     C->>A: ssh login with the session's keys
-    C->>C: save the session
+    C->>C: record the end time
 ```
 
 1. **Options.**
@@ -33,8 +33,10 @@ sequenceDiagram
 3. **Join the tailnet.**
     The [background process][ref-design-shared] does this, unless it has joined already.
     This comes before the job is submitted because a first run needs a browser login, which should not happen while a job waits.
-4. **Make the keys.**
+4. **Make the keys and the record.**
     Two new ed25519 key pairs: one for the client to log in with, one as the agent's host key.
+    The client writes the [session's directory][ref-design-state], without a job id and an end time so far.
+    This fails if there is a session with the name.
 5. **Submit.**
     The client creates the session's directory on the cluster with mode 700, uploads the agent if it differs, uploads `agent.json`, and submits this script:
 
@@ -55,18 +57,29 @@ sequenceDiagram
     In a [container][ref-design-container] the last two lines are different.
 
 6. **Wait.**
-    Every second the client looks for an online tailnet node named after the session.
-    Every 15 seconds it asks FirecREST for the job's state, and gives up if the job has ended, with the last lines of its output.
+    Every second the client looks for the agent on the tailnet.
+    It also asks FirecREST for the job's state, every 15 seconds at first and every 2 minutes when the job stays in the queue, and gives up if the job has ended, with the last lines of its output.
 7. **Check.**
     When the node appears, the client logs in to the agent with the session's keys and disconnects.
-    The node appears shortly before the ssh server listens, so this is retried for up to 30 seconds.
-8. **Save.**
-    The client writes the session's directory and rewrites its `ssh_config`.
+    The node appears shortly before the ssh server listens, so this is retried for up to a minute.
+8. **Finish.**
+    The client records the session's end time and rewrites its `ssh_config`.
 
-If anything fails after the job is submitted, or you press ++ctrl+c++, the job is cancelled and its directory on the cluster removed.
+A job can be in the queue for hours, so the client does not give up its place for a failure that passes: a failed question about the job is ignored, and the tailnet may fail for 10 minutes.
+
+If anything else fails after the job is submitted, the job is cancelled, and its directory on the cluster and the record are removed.
+The same happens if you press ++ctrl+c++ or close the terminal.
+
+The session is recorded before the job is submitted.
+So `alps stop` can end it even if `alps connect` was killed, or could not cancel the job.
 
 After an error, a submission is repeated only if it did not reach Slurm.
 If it did in spite of that, the job ends at once: its `agent.json` is gone.
+
+### The name of the agent
+
+The agent's node on the tailnet, and the job, are called `alps-<session>-<random>`.
+With the name of the session, the client could take another machine on the tailnet for the agent, or the agent of an earlier session that is still listed.
 
 [](){#ref-design-via}
 ## FirecREST and ssh
@@ -116,15 +129,15 @@ The client records each session in `~/.local/state/alps/sessions/<session>/`:
 
 | File | Content |
 |---|---|
-| `session.json` | name, cluster, partition, job id, start and end time |
+| `session.json` | name, name of the agent on the tailnet, cluster, way to reach it, job id, end time |
 | `key` | the client's private key |
 | `known_hosts` | the agent's host key |
 
 The end time is the time the client first saw the job running plus the time limit.
 The client does not ask the cluster whether a session is alive: it is running until its end time.
-Any command that lists sessions deletes the records of those past it.
+`alps status` and `alps connect` delete the records of those past it.
 
 Two consequences:
 
-* The job started slightly before the session answered, so it ends slightly before `time-remaining` reaches zero.
+* The job started slightly before the client saw that, so it ends slightly before `time-remaining` reaches zero.
 * A job that ends early is still listed until its end time. `alps ssh` then fails after the proxy's 30 second wait, and `alps stop` removes the record.

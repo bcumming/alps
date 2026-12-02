@@ -7,7 +7,7 @@ It runs as you, with no privileges, as the process of the job.
 On start it:
 
 1. reads `agent.json` and deletes it, or reads it from standard input in a [container][ref-design-container];
-2. joins the tailnet as an ephemeral node named after the session, using the auth key, with its state in a temporary directory;
+2. joins the tailnet as an ephemeral node, with the [name][ref-design-lifecycle] that the client chose, using the auth key, with its state in a temporary directory;
 3. listens for ssh on port 22 of its tailnet address.
    That port exists only inside the agent process: it is not a port of the compute node.
 

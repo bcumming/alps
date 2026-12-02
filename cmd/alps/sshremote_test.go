@@ -39,6 +39,9 @@ echo "4242;daint"
 	script("sacct", `cat "$HOME/sacct.out" 2>/dev/null
 `)
 	script("scancel", `echo "$@" > "$HOME/scancel.args"
+# As if the user pressed Ctrl-C, or closed the terminal, now.
+[ -f "$HOME/interrupt" ] && kill -INT $$ $PPID && kill -HUP $$ $PPID
+echo done > "$HOME/scancel.done"
 [ ! -f "$HOME/scancel.fail" ]
 `)
 	script("id", `[ "$1" = -gn ] && echo g123
@@ -74,7 +77,7 @@ func TestSSHRemote(t *testing.T) {
 	}
 
 	options := jobSpec{
-		session: "test", limit: 30 * time.Minute, partition: "debug", account: "csstaff",
+		session: "test", node: "alps-test-1", limit: 30 * time.Minute, partition: "debug", account: "csstaff",
 		environment: environment{uenv: "prgenv-gnu/25.6:v2", view: "default"},
 	}
 	job, err := r.submit(ctx, options, agent, []byte(`{"auth_key":"tskey"}`))
@@ -98,7 +101,7 @@ func TestSSHRemote(t *testing.T) {
 			t.Errorf("%s: %v %v, want mode %o", path, info, err, want)
 		}
 	}
-	want := "--parsable\n--job-name=alps-test\n--time=30\n--partition=debug\n--account=csstaff\n--output=" + dir + "/job-%j.out\n"
+	want := "--parsable\n--job-name=alps-test-1\n--time=30\n--partition=debug\n--account=csstaff\n--output=" + dir + "/job-%j.out\n"
 	if got := get("sbatch.args"); got != want {
 		t.Errorf("sbatch arguments:\n%swant:\n%s", got, want)
 	}
@@ -151,6 +154,24 @@ func TestSSHRemote(t *testing.T) {
 	os.Remove(filepath.Join(home, "squeue.out"))
 	if err := r.cancel(ctx, "test", job); err != nil || strings.TrimSpace(get("scancel.args")) != "4242" {
 		t.Errorf("cancel of a job that has ended: %v, arguments %q", err, get("scancel.args"))
+	}
+
+	// Ctrl-C and the end of the terminal do not stop a cancellation.
+	put("interrupt", "")
+	os.Remove(filepath.Join(home, "scancel.done"))
+	os.Remove(filepath.Join(home, "scancel.fail"))
+	if err := r.cancel(ctx, "test", job); err != nil || get("scancel.done") == "" {
+		t.Errorf("interrupted cancel: %v, done: %q", err, get("scancel.done"))
+	}
+
+	// Without a job id, cancel removes the files.
+	os.MkdirAll(dir, 0o700)
+	os.Remove(filepath.Join(home, "scancel.args"))
+	if err := r.cancel(ctx, "test", ""); err != nil || get("scancel.args") != "" {
+		t.Errorf("cancel without a job: %v, scancel %q", err, get("scancel.args"))
+	}
+	if _, err := os.Stat(dir); !os.IsNotExist(err) {
+		t.Error("the session directory is still on the cluster")
 	}
 
 	// A failed submission leaves no session file, with its auth key, behind.

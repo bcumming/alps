@@ -32,7 +32,7 @@ connection test established
 
 `alps connect` submits the job, waits until it runs and the session answers, and exits.
 The session keeps running until the job's time limit.
-++ctrl+c++ while it waits cancels the job.
+++ctrl+c++ while it waits cancels the job, and so does closing the terminal.
 
 | Option | Meaning | Default |
 |---|---|---|
@@ -53,7 +53,7 @@ The session keeps running until the job's time limit.
 | `--agent-binary` | agent build to copy to the cluster | found beside `alps` |
 
 Without `--session`, the name is that of the configuration, or a generated one such as `daint-3f9a`.
-A name is made of lower-case letters, digits and `-`, at most 63 characters.
+A name is made of lower-case letters, digits and `-`, at most 50 characters.
 It cannot be the name of a running session, or of the cluster.
 
 [](){#ref-usage-via}
@@ -236,6 +236,7 @@ session test stopped
 ```
 
 `alps stop` cancels the job and removes the session's files from the cluster and from your machine.
+This also works for a session that is `not started`, because its job is still in the queue.
 A session that reaches its time limit leaves the list by itself.
 
 If the job ended early and the cluster cannot be reached, `alps stop --local <session>` removes only the record on your machine.

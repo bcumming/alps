@@ -17,22 +17,44 @@ import (
 // sessionRecord is what this machine knows about a session. It is in
 // session.json in the session's directory, beside the keys.
 type sessionRecord struct {
-	Name    string    `json:"name"` // also the agent's name on the tailnet
+	Name    string    `json:"name"`
+	Node    string    `json:"node,omitempty"` // see node
 	Cluster string    `json:"cluster"`
-	Via     string    `json:"via,omitempty"` // how the job was submitted
-	JobID   string    `json:"job_id"`
-	Ends    time.Time `json:"ends"` // when the job reaches its time limit
+	Via     string    `json:"via,omitempty"`    // how the job was submitted
+	JobID   string    `json:"job_id,omitempty"` // "" until the job is submitted
+	Ends    time.Time `json:"ends,omitzero"`    // when the job reaches its time limit; zero until it runs
 }
 
-func (r sessionRecord) expired() bool { return !time.Now().Before(r.Ends) }
+// node is the name of the session's agent on the tailnet. Earlier versions
+// gave it the name of the session, and did not record it.
+func (r sessionRecord) node() string { return cmp.Or(r.Node, r.Name) }
 
-// A session name becomes a tailnet host name and part of file paths and shell
-// commands, so it is restricted to a DNS label.
-var sessionNameRE = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
+func (r sessionRecord) expired() bool { return !r.Ends.IsZero() && !time.Now().Before(r.Ends) }
+
+// remaining says how much time the session has left.
+func (r sessionRecord) remaining() string {
+	if r.Ends.IsZero() {
+		return "not started"
+	}
+	return formatRemaining(time.Until(r.Ends))
+}
+
+// formatRemaining prints a time as 21min or 2h05min.
+func formatRemaining(d time.Duration) string {
+	minutes := int(d.Round(time.Minute).Minutes())
+	if minutes < 60 {
+		return fmt.Sprintf("%dmin", minutes)
+	}
+	return fmt.Sprintf("%dh%02dmin", minutes/60, minutes%60)
+}
+
+// A session name becomes part of a tailnet host name, file paths and shell
+// commands, so it is restricted to a part of a DNS label: see newNodeName.
+var sessionNameRE = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,48}[a-z0-9])?$`)
 
 func checkSessionName(name string) error {
 	if !sessionNameRE.MatchString(name) {
-		return fmt.Errorf("invalid session name %q: use lower-case letters, digits and '-', at most 63 characters", name)
+		return fmt.Errorf("invalid session name %q: use lower-case letters, digits and '-', at most 50 characters", name)
 	}
 	return nil
 }
@@ -80,6 +102,15 @@ func createSession(r sessionRecord, keys sessionKeys) error {
 		return err
 	}
 	return nil
+}
+
+// updateSession replaces the record of a session.
+func updateSession(r sessionRecord) error {
+	data, err := encodeRecord(r)
+	if err != nil {
+		return err
+	}
+	return writeFile(sessionRecordPath(r.Name), data, 0o600)
 }
 
 func encodeRecord(r sessionRecord) ([]byte, error) {

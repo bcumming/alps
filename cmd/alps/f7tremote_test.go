@@ -225,7 +225,7 @@ func TestF7TRemote(t *testing.T) {
 	os.WriteFile(old, []byte("old"), 0o644)
 
 	options := jobSpec{
-		session: "test", limit: 30 * time.Minute, partition: "debug", account: "csstaff",
+		session: "test", node: "alps-test-1", limit: 30 * time.Minute, partition: "debug", account: "csstaff",
 		environment: environment{uenv: "prgenv-gnu/25.6:v2", view: "default"},
 	}
 	job, err := r.submit(ctx, options, agent, []byte(`{"auth_key":"tskey"}`))
@@ -249,7 +249,7 @@ func TestF7TRemote(t *testing.T) {
 	script := f.job.Script
 	f.job.Script = ""
 	want := firecrest.JobDescription{
-		Name: "alps-test", Account: "csstaff", Partition: "debug", TimeLimit: 30,
+		Name: "alps-test-1", Account: "csstaff", Partition: "debug", TimeLimit: 30,
 		WorkingDirectory: "/users/alice", StandardOutput: testSessionDir + "/job-%j.out",
 	}
 	if f.job != want {
@@ -323,10 +323,10 @@ func TestF7TRemote(t *testing.T) {
 		}
 	}
 
-	// A job that ends early is reported with its output.
+	// The end of the job's output.
 	os.WriteFile(dir+"/job-4242.out", []byte("no such file\n"), 0o600)
-	if err := jobEndedError(ctx, r, "test", job, "FAILED"); !strings.Contains(err.Error(), "(FAILED)") || !strings.Contains(err.Error(), "no such file") {
-		t.Errorf("jobEndedError = %v", err)
+	if out, err := r.jobOutput(ctx, "test", job); err != nil || out != "no such file" {
+		t.Errorf("jobOutput = %q, %v", out, err)
 	}
 
 	// Cancel removes the session's files, also if the job has ended or the
@@ -341,6 +341,15 @@ func TestF7TRemote(t *testing.T) {
 	f.state = "COMPLETED"
 	if err := r.cancel(ctx, "test", job); err != nil {
 		t.Errorf("cancel of a job that has ended: %v", err)
+	}
+	// Without a job id, it removes the files.
+	os.MkdirAll(dir, 0o700)
+	f.requests = nil
+	if err := r.cancel(ctx, "test", ""); err != nil || len(f.requests) != 1 {
+		t.Errorf("cancel without a job: %v, requests %q", err, f.requests)
+	}
+	if _, err := os.Stat(dir); !os.IsNotExist(err) {
+		t.Error("the session directory is still on the cluster")
 	}
 }
 

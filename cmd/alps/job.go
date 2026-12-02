@@ -2,6 +2,9 @@ package main
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"errors"
 	"fmt"
 	"regexp"
 	"strings"
@@ -11,6 +14,7 @@ import (
 // jobSpec describes the job of a session.
 type jobSpec struct {
 	session   string // name of the session
+	node      string // name of its agent on the tailnet, and of the job; used only once
 	limit     time.Duration
 	partition string
 	account   string // "" for the user's primary project
@@ -25,7 +29,14 @@ type environment struct {
 	container *container
 }
 
-func (j jobSpec) jobName() string { return "alps-" + j.session }
+// newNodeName returns a name for the agent of a session. It is different each
+// time, so that the agent is not taken for another machine on the tailnet, or
+// for the agent of an earlier session, which can still be listed there.
+func newNodeName(session string) string {
+	suffix := make([]byte, 3)
+	rand.Read(suffix)
+	return "alps-" + session + "-" + hex.EncodeToString(suffix)
+}
 
 // Paths on the cluster, below the home directory. The home directory is shared
 // between clusters of different architectures, so the agent build is named
@@ -97,6 +108,10 @@ func jobScript(home, arch string, job jobSpec, agent *agentBuild) string {
 // wait for FirecREST.
 const cleanupTimeout = 5 * time.Minute
 
+// errFilesLeft is part of the error of a failed submission if the session's
+// files are still on the cluster.
+var errFilesLeft = errors.New("the files of the session, which can hold the auth key, were not removed")
+
 // abandon removes the files of a session whose job could not be submitted, even
 // if ctx has ended. It returns err, and what went wrong with the removal. If
 // the job was submitted in spite of err, it ends at once: it does not find the
@@ -105,7 +120,7 @@ func abandon(ctx context.Context, err error, where string, remove func(context.C
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), cleanupTimeout)
 	defer cancel()
 	if rerr := remove(ctx); rerr != nil {
-		return fmt.Errorf("%w (and %s, which can hold the auth key, was not removed: %v)", err, where, rerr)
+		return fmt.Errorf("%w\n%w from %s: %v", err, errFilesLeft, where, rerr)
 	}
 	return err
 }

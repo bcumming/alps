@@ -31,7 +31,21 @@ const sshHome = "$HOME"
 // the values it printed as lines of the form "alps-<key>=<value>". Other
 // output, such as text printed by the user's shell start-up files, is ignored.
 func (r *sshRemote) run(ctx context.Context, script string, stdin io.Reader) (map[string]string, error) {
-	cmd := exec.CommandContext(ctx, "ssh", "-T", "--", r.host, "/bin/sh -c "+shQuote(script))
+	cmd := exec.CommandContext(ctx, "ssh", r.args(script)...)
+	cmd.Stdin = stdin
+	cmd.Stderr = os.Stderr
+	return r.values(ctx, cmd)
+}
+
+func (r *sshRemote) args(script string, options ...string) []string {
+	return append(append([]string{"-T"}, options...), "--", r.host, "/bin/sh -c "+shQuote(script))
+}
+
+// runToEnd is run for what has to be completed. The terminal sends Ctrl-C to
+// ssh too, and its end when the window is closed; here ssh ignores both. It
+// does so if they are ignored when it starts.
+func (r *sshRemote) runToEnd(ctx context.Context, script string, stdin io.Reader) (map[string]string, error) {
+	cmd := exec.CommandContext(ctx, "/bin/sh", append([]string{"-c", `trap "" INT HUP; exec ssh "$@"`, "ssh"}, r.args(script)...)...)
 	cmd.Stdin = stdin
 	cmd.Stderr = os.Stderr
 	return r.values(ctx, cmd)
@@ -40,7 +54,7 @@ func (r *sshRemote) run(ctx context.Context, script string, stdin io.Reader) (ma
 // runQuiet is run for a check that is repeated: ssh does not ask for anything,
 // and its messages are part of the error.
 func (r *sshRemote) runQuiet(ctx context.Context, script string) (map[string]string, error) {
-	cmd := exec.CommandContext(ctx, "ssh", "-T", "-o", "BatchMode=yes", "--", r.host, "/bin/sh -c "+shQuote(script))
+	cmd := exec.CommandContext(ctx, "ssh", r.args(script, "-o", "BatchMode=yes")...)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	v, err := r.values(ctx, cmd)
@@ -97,7 +111,7 @@ func (r *sshRemote) submit(ctx context.Context, job jobSpec, agent *agentBuild, 
 		// ssh can fail after the job was submitted.
 		if err != nil {
 			err = abandon(ctx, err, r.host+":"+dir, func(ctx context.Context) error {
-				_, err := r.run(ctx, `rm -rf "`+dir+`"`, nil)
+				_, err := r.runToEnd(ctx, `rm -rf "`+dir+`"`, nil)
 				return err
 			})
 		}
@@ -121,7 +135,7 @@ mkdir -p "$d" && chmod 700 "$d" && cat > "$d/`+edfFileName+`"
 	}
 	args := []string{
 		"--parsable",
-		"--job-name=" + shQuote(job.jobName()),
+		"--job-name=" + shQuote(job.node),
 		fmt.Sprintf("--time=%d", slurmMinutes(job.limit)),
 		"--partition=" + shQuote(job.partition),
 		"--account=" + account,
@@ -135,7 +149,7 @@ mkdir -p "$d" && chmod 700 "$d" && cat > "$d/`+edfFileName+`"
 	defer cancel()
 	// The session file comes on standard input, so that its secrets never
 	// appear on a command line. The job script has none.
-	v, err := r.run(submitCtx, `
+	v, err := r.runToEnd(submitCtx, `
 umask 077
 d="`+dir+`"
 mkdir -p "$d" && chmod 700 "$d" || exit 1
@@ -190,11 +204,15 @@ echo "alps-output=$(tail -n 20 "$f" | base64 | tr -d '\n')"
 }
 
 func (r *sshRemote) cancel(ctx context.Context, name, id string) error {
-	v, err := r.run(ctx, `
+	remove := `rm -rf "` + remoteSessionDir(sshHome, name) + `"`
+	if id == "" {
+		_, err := r.runToEnd(ctx, remove, nil)
+		return err
+	}
+	v, err := r.runToEnd(ctx, `
 scancel `+id+`
 echo "alps-scancel=$?"
-rm -rf "`+remoteSessionDir(sshHome, name)+`"
-`, nil)
+`+remove, nil)
 	if err != nil {
 		return err
 	}

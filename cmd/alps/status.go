@@ -6,17 +6,7 @@ import (
 	"fmt"
 	"os"
 	"strings"
-	"time"
 )
-
-// formatRemaining prints a time remaining as 21min or 2h05min.
-func formatRemaining(d time.Duration) string {
-	minutes := int(d.Round(time.Minute).Minutes())
-	if minutes < 60 {
-		return fmt.Sprintf("%dmin", minutes)
-	}
-	return fmt.Sprintf("%dh%02dmin", minutes/60, minutes%60)
-}
 
 func cmdStatus(args []string) error {
 	if err := newFlags("status", "usage: alps status\n\nlists the running sessions.\n").parse(args); err != nil {
@@ -40,7 +30,7 @@ func cmdStatus(args []string) error {
 	lineWidth := len(header)
 	rows := make([]string, len(live))
 	for i, st := range live {
-		rows[i] = fmt.Sprintf("%-*s  %-14s  %s", width, st.Name, formatRemaining(time.Until(st.Ends)), st.Cluster)
+		rows[i] = fmt.Sprintf("%-*s  %-14s  %s", width, st.Name, st.remaining(), st.Cluster)
 		lineWidth = max(lineWidth, len(rows[i]))
 	}
 	fmt.Println(header)

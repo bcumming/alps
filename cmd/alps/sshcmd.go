@@ -189,8 +189,11 @@ func cmdProxy(args []string) error {
 
 	// Standard output carries the connection: messages go to standard error.
 	ctx := context.Background()
-	conn, err := newSharedClient().dial(ctx, st.Name, *wait)
+	conn, err := newSharedClient().dial(ctx, st.node(), *wait)
 	if err != nil {
+		if st.Ends.IsZero() {
+			return fmt.Errorf("%w; the session may not have started", err)
+		}
 		return fmt.Errorf("%w; job %s on %s may have ended ('alps stop %s' removes the session)", err, st.JobID, st.Cluster, st.Name)
 	}
 	defer conn.Close()

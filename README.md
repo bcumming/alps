@@ -93,7 +93,7 @@ alps connect --cluster daint --time 30m --session test
 ```
 
 This submits the job, waits until it runs and the session answers, and exits.
-Ctrl-C while it waits cancels the job.
+Ctrl-C while it waits cancels the job, and so does closing the terminal.
 
 | Option | Meaning | Default |
 |---|---|---|

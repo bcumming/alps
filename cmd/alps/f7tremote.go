@@ -173,7 +173,7 @@ func (r *f7tRemote) submit(ctx context.Context, job jobSpec, agent *agentBuild, 
 	submitCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), cleanupTimeout)
 	defer cancel()
 	id, err = r.submitJob(submitCtx, firecrest.JobDescription{
-		Name:             job.jobName(),
+		Name:             job.node,
 		Account:          account,
 		Partition:        job.partition,
 		TimeLimit:        slurmMinutes(job.limit),
@@ -258,7 +258,10 @@ func (r *f7tRemote) jobOutput(ctx context.Context, name, id string) (string, err
 // including the agent's session file if the agent never read it.
 func (r *f7tRemote) cancel(ctx context.Context, name, id string) error {
 	// The job first: it is what costs something.
-	err := r.cancelJob(ctx, id)
+	var err error
+	if id != "" {
+		err = r.cancelJob(ctx, id)
+	}
 	home, herr := r.homeDir(ctx)
 	if herr == nil {
 		herr = r.steps.Remove(ctx, remoteSessionDir(home, name))

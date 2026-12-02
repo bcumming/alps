@@ -10,8 +10,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"golang.org/x/crypto/ssh"
 )
 
 func TestSSHHostIndex(t *testing.T) {
@@ -253,9 +251,8 @@ func TestUsableTerm(t *testing.T) {
 	}
 }
 
-// startTestAgent serves a session called "test" on a local TCP port, which
-// replaces the tailnet; everything else is as in a real session. It returns
-// the system ssh, and the options of 'alps ssh' to connect to a session there.
+// startTestAgent serves a session called "test". It returns the system ssh, and
+// the options of 'alps ssh' to connect to a session there.
 func startTestAgent(t *testing.T) (sshPath string, options func(name string) []string) {
 	t.Helper()
 	sshPath, err := exec.LookPath("ssh")
@@ -264,23 +261,7 @@ func startTestAgent(t *testing.T) (sshPath string, options func(name string) []s
 	}
 	t.Setenv("XDG_STATE_HOME", t.TempDir())
 	_, conf := createTestSession(t, "test", time.Hour)
-
-	hostKey, err := ssh.ParsePrivateKey([]byte(conf.HostPrivateKey))
-	if err != nil {
-		t.Fatal(err)
-	}
-	clientKey, _, _, _, err := ssh.ParseAuthorizedKey([]byte(conf.ClientPublicKey))
-	if err != nil {
-		t.Fatal(err)
-	}
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	srv := newAgentServer(hostKey, clientKey, findShell(false, os.Getenv("SHELL"), "/bin/bash", "/bin/sh"))
-	go srv.Serve(ln)
-	t.Cleanup(func() { srv.Close() })
-	_, port, _ := net.SplitHostPort(ln.Addr().String())
+	_, port, _ := net.SplitHostPort(serveTestAgent(t, conf))
 
 	return sshPath, func(name string) []string {
 		args := []string{"-F", "/dev/null", "-o", "BatchMode=yes", "-o", "HostName=127.0.0.1", "-o", "Port=" + port}

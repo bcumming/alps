@@ -33,6 +33,8 @@ type remote interface {
 
 	// cancel ends the job, if it has not ended, and removes the session's files
 	// from the cluster, including the session file if the agent never read it.
+	// id is "" if it is not known. A job then ends by itself when it starts,
+	// because it does not find the session file.
 	cancel(ctx context.Context, name, id string) error
 }
 

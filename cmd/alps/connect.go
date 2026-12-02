@@ -1,172 +1,16 @@
 package main
 
 import (
-	"cmp"
 	"context"
-	"crypto/rand"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
-	"maps"
 	"os"
 	"os/signal"
-	"path/filepath"
-	"slices"
-	"strings"
 	"syscall"
 	"time"
-
-	"golang.org/x/crypto/ssh"
 )
-
-const (
-	defaultPartition = "normal"
-	defaultTimeLimit = "30m"
-)
-
-// connectOptions are the options of one session after the command line, the
-// configuration file and the defaults are combined.
-type connectOptions struct {
-	jobSpec
-	cluster string
-	via     string
-}
-
-// resolveOptions combines the sources of the session's options. A flag given
-// on the command line wins over the named configuration, which wins over the
-// default.
-func resolveOptions(fs *flags, cfg configFile) (connectOptions, error) {
-	var o connectOptions
-	var preset configSession
-	if name, _ := fs.GetString("config"); name != "" {
-		var err error
-		if preset, err = cfg.session(name); err != nil {
-			return o, err
-		}
-	}
-	pick := func(flag, fromConfig, def string) string {
-		if fs.Changed(flag) {
-			v, _ := fs.GetString(flag)
-			return v
-		}
-		if fromConfig != "" {
-			return fromConfig
-		}
-		return def
-	}
-	o.cluster = pick("cluster", preset.Cluster, "")
-	o.via = pick("via", cmp.Or(preset.Via, cfg.Via), defaultVia)
-	o.partition = pick("partition", preset.Partition, defaultPartition)
-	o.account = pick("account", preset.Account, "")
-	if err := o.resolveEnvironment(fs, preset); err != nil {
-		return o, err
-	}
-	// A session started from a configuration takes its name, so that
-	// 'alps connect --config daint-debug' is followed by 'alps ssh daint-debug'.
-	o.session = pick("session", preset.Name, "")
-
-	if o.cluster == "" {
-		return o, errors.New("no cluster: give --cluster, or --config with a configuration that names one")
-	}
-	if err := checkCluster(o.cluster); err != nil {
-		return o, err
-	}
-	if err := checkVia(o.via); err != nil {
-		return o, err
-	}
-	var err error
-	if o.limit, err = parseTimeLimit(pick("time", preset.Time, defaultTimeLimit)); err != nil {
-		return o, err
-	}
-	if o.session == "" {
-		suffix := make([]byte, 2)
-		rand.Read(suffix)
-		o.session = o.cluster + "-" + hex.EncodeToString(suffix)
-	}
-	if err := checkSessionName(o.session); err != nil {
-		return o, err
-	}
-	if o.session == o.cluster {
-		// With 'alps setup-ssh', 'ssh <session>' reaches the session: a
-		// session with the cluster's name would hide the cluster itself.
-		return o, fmt.Errorf("the session cannot have the same name as the cluster (%s)", o.cluster)
-	}
-	return o, nil
-}
-
-// resolveEnvironment sets the uenv or the container of the session. They
-// exclude each other, so one of them on the command line replaces whichever the
-// named configuration has.
-func (o *connectOptions) resolveEnvironment(fs *flags, preset configSession) error {
-	o.uenv, o.view = preset.Uenv.Name, preset.Uenv.View
-	edf, image := preset.Container.EDF, preset.Container.Image
-	edfDir := filepath.Dir(configPath())
-	given := 0
-	for _, flag := range []string{"uenv", "edf", "image"} {
-		if fs.Changed(flag) {
-			given++
-		}
-	}
-	if given > 0 {
-		o.uenv, _ = fs.GetString("uenv")
-		edf, _ = fs.GetString("edf")
-		image, _ = fs.GetString("image")
-		o.view, edfDir = "", ""
-	}
-	if fs.Changed("view") {
-		o.view, _ = fs.GetString("view")
-	}
-
-	set := 0
-	for _, v := range []string{o.uenv, edf, image} {
-		if v != "" {
-			set++
-		}
-	}
-	switch {
-	case given > 1:
-		return errors.New("--uenv, --edf and --image exclude each other")
-	case set > 1:
-		return fmt.Errorf("the configuration %s has more than one of a uenv, an EDF and an image", preset.Name)
-	case o.view != "" && o.uenv == "":
-		return errors.New("--view needs --uenv")
-	}
-	for _, v := range []string{o.uenv, o.view} {
-		if v != "" && !uenvRE.MatchString(v) {
-			return fmt.Errorf("invalid name of a uenv or view: %q", v)
-		}
-	}
-	var err error
-	if edf != "" {
-		o.container, err = edfContainer(edf, edfDir)
-	} else if image != "" {
-		o.container, err = imageContainer(image)
-	}
-	return err
-}
-
-// connectFlags defines the flags of 'alps connect'.
-func connectFlags() *flags {
-	fs := newFlags("connect", "usage: alps connect [flags]\n\nstarts a session: submits a job, waits until it runs, and exits.\nuse the session with 'alps ssh <session>'.\n")
-	fs.StringP("cluster", "c", "", "cluster to start the session on: "+strings.Join(slices.Sorted(maps.Keys(clusters)), ", "))
-	fs.String("via", "", "how to reach the cluster: "+viaF7T+" (FirecREST, with API keys) or "+viaSSH+" ('ssh <cluster>' must work) (default "+defaultVia+")")
-	fs.StringP("time", "t", "", "time limit, such as 10m or 3h (default "+defaultTimeLimit+")")
-	fs.StringP("partition", "p", "", "Slurm partition (default "+defaultPartition+")")
-	fs.StringP("session", "s", "", "name of the session (default: the configuration's name, or a generated name)")
-	fs.String("config", "", "take the options from this entry of "+configPath())
-	fs.String("uenv", "", "uenv to start in the session")
-	fs.String("view", "", "uenv view; needs --uenv")
-	fs.String("edf", "", "run the session in the container that this EDF describes: a file on this machine (with a '/', or ending in .toml), or the name of an EDF on the cluster")
-	fs.String("image", "", "run the session in a container with this image, such as ubuntu:24.04, with $SCRATCH and $STORE mounted")
-	fs.StringP("account", "A", "", "Slurm account to charge (default: your primary project)")
-	fs.StringP("auth-key-file", "k", "", "file with the tailnet auth key for the job (default: 'auth-key-file' in the configuration, or "+defaultAuthKeyPath()+")")
-	fs.String("client-auth-key-file", "", "join this machine to the tailnet with this auth key instead of a browser login")
-	fs.String("agent-binary", "", "agent build to copy to the cluster (default: found beside this program)")
-	fs.DurationP("wait", "w", 0, "give up, and cancel the job, if the session has not started after this long (default: wait until it starts)")
-	return fs
-}
 
 func cmdConnect(args []string) error {
 	opts := connectFlags()
@@ -175,8 +19,8 @@ func cmdConnect(args []string) error {
 	}
 	keyFile, _ := opts.GetString("auth-key-file")
 	clientKeyFile, _ := opts.GetString("client-auth-key-file")
-	agentFlag, _ := opts.GetString("agent-binary")
-	wait, _ := opts.GetDuration("wait")
+	agentFile, _ := opts.GetString("agent-binary")
+	limit, _ := opts.GetDuration("wait")
 
 	cfg, err := loadConfig(configPath())
 	if err != nil {
@@ -188,19 +32,19 @@ func cmdConnect(args []string) error {
 	}
 	removeExpired()
 	if s, err := loadSession(o.session); err == nil {
-		return fmt.Errorf("session %s is already running on %s (%s left): use 'alps ssh %s', or end it with 'alps stop %s'",
-			s.Name, s.Cluster, formatRemaining(time.Until(s.Ends)), s.Name, s.Name)
+		return fmt.Errorf("there is a session %s already, on %s (%s): use 'alps ssh %s', or end it with 'alps stop %s'",
+			s.Name, s.Cluster, s.remaining(), s.Name, s.Name)
 	} else if !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
 
-	authKeyPath := defaultAuthKeyPath()
-	if keyFile != "" {
-		authKeyPath = keyFile
-	} else if cfg.AuthKeyFile != "" {
-		authKeyPath = expandHome(cfg.AuthKeyFile)
+	if keyFile == "" {
+		keyFile = expandHome(cfg.AuthKeyFile)
 	}
-	authKey, err := readAuthKey(authKeyPath)
+	if keyFile == "" {
+		keyFile = defaultAuthKeyPath()
+	}
+	authKey, err := readAuthKey(keyFile)
 	if err != nil {
 		return authKeyError(err)
 	}
@@ -211,7 +55,9 @@ func cmdConnect(args []string) error {
 		}
 	}
 
-	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	// A closed terminal interrupts too: SIGHUP, or SIGPIPE if the output goes to
+	// a program that has ended.
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP, syscall.SIGPIPE)
 	defer stop()
 
 	// Check the access to the cluster and the agent first, to fail early.
@@ -220,7 +66,7 @@ func cmdConnect(args []string) error {
 		return err
 	}
 	progress("checking the agent on %s", o.cluster)
-	agent, err := agentToInstall(ctx, r, clusters[o.cluster].arch, agentFlag)
+	agent, err := agentToInstall(ctx, r, clusters[o.cluster].arch, agentFile)
 	if err != nil {
 		return err
 	}
@@ -233,44 +79,88 @@ func cmdConnect(args []string) error {
 		return err
 	}
 
-	keys, agentConf, err := newSessionKeys(o.session, authKey)
-	if err != nil {
-		return err
-	}
-	agentFile, err := json.Marshal(agentConf)
-	if err != nil {
-		return err
-	}
-	job, err := r.submit(ctx, o.jobSpec, agent, agentFile)
-	if err != nil {
-		return err
-	}
-	progress("submitted job %s", job)
-
-	started, err := waitForSession(ctx, tailnet, r, o, job, keys, wait)
-	if err != nil {
-		// Do not leave a job, or the session file with its auth key, behind.
-		progress("cancelling job %s", job)
-		cleanup, cancel := context.WithTimeout(context.Background(), cleanupTimeout)
-		defer cancel()
-		if cerr := r.cancel(cleanup, o.session, job); cerr != nil {
-			progress("could not cancel job %s on %s: %v", job, o.cluster, cerr)
-		}
-		return err
-	}
-
-	if err := createSession(sessionRecord{
-		Name:    o.session,
-		Cluster: o.cluster,
-		Via:     o.via,
-		JobID:   job,
-		Ends:    started.Add(time.Duration(slurmMinutes(o.limit)) * time.Minute),
-	}, keys); err != nil {
+	l := launch{remote: r, tailnet: tailnet, times: defaultWaitTimes, limit: limit}
+	if err := l.start(ctx, o, agent, authKey); err != nil {
 		return err
 	}
 	updateSSHConfig()
 	fmt.Printf("connection %s established\n\n    alps ssh %s\n\n", o.session, o.session)
 	return nil
+}
+
+// launch starts sessions.
+type launch struct {
+	remote  remote
+	tailnet tailnetAccess
+	times   waitTimes
+	limit   time.Duration // how long to wait for the session, or 0
+}
+
+// start submits the job of a session and waits until the session can be used.
+//
+// The session is recorded before the job is submitted, and the record follows
+// the job. So 'alps stop' can end it at any time, even if this process is
+// killed. If start fails, it leaves no job and no record, or else it says what
+// to do about them.
+func (l launch) start(ctx context.Context, o connectOptions, agent *agentBuild, authKey string) (err error) {
+	o.node = newNodeName(o.session)
+	keys, conf, err := newSessionKeys(o.node, authKey)
+	if err != nil {
+		return err
+	}
+	sessionFile, err := json.Marshal(conf)
+	if err != nil {
+		return err
+	}
+	rec := sessionRecord{Name: o.session, Node: o.node, Cluster: o.cluster, Via: o.via}
+	if err := createSession(rec, keys); err != nil {
+		return err
+	}
+	defer func() {
+		if err != nil {
+			err = l.rollBack(rec, err)
+		}
+	}()
+
+	if rec.JobID, err = l.remote.submit(ctx, o.jobSpec, agent, sessionFile); err != nil {
+		return err
+	}
+	if err := updateSession(rec); err != nil {
+		return err
+	}
+	progress("submitted job %s", rec.JobID)
+
+	if l.limit > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, l.limit)
+		defer cancel()
+	}
+	w := waiter{remote: l.remote, tailnet: l.tailnet, times: l.times, session: rec, keys: keys, container: o.container != nil}
+	started, err := w.wait(ctx)
+	if err != nil {
+		return err
+	}
+	rec.Ends = started.Add(time.Duration(slurmMinutes(o.limit)) * time.Minute)
+	return updateSession(rec)
+}
+
+// rollBack ends a session that could not be started because of err. It returns
+// err, and what is left.
+func (l launch) rollBack(rec sessionRecord, err error) error {
+	if rec.JobID != "" {
+		progress("cancelling job %s", rec.JobID)
+		ctx, cancel := context.WithTimeout(context.Background(), cleanupTimeout)
+		defer cancel()
+		if cerr := l.remote.cancel(ctx, rec.Name, rec.JobID); cerr != nil {
+			return fmt.Errorf("%w\njob %s could not be cancelled: %v\nend it with 'alps stop %s'", err, rec.JobID, cerr, rec.Name)
+		}
+	} else if errors.Is(err, errFilesLeft) {
+		return fmt.Errorf("%w\nremove them with 'alps stop %s'", err, rec.Name)
+	}
+	if rerr := removeSession(rec.Name); rerr != nil {
+		return fmt.Errorf("%w (and the record of the session was not removed: %v)", err, rerr)
+	}
+	return err
 }
 
 // authKeyError explains what the auth key for the job is for: a new user has
@@ -288,133 +178,6 @@ browser there. Create a reusable and ephemeral key at
 
 and save it in that file, or give another file with --auth-key-file. See
 https://bcumming.github.io/alps/quickstart/#tailscale-auth-key`, err)
-}
-
-// waitForSession waits until the job's agent is on the tailnet and accepts
-// the session key, and returns the time at which the job started. It fails if
-// the job leaves the queue first.
-func waitForSession(ctx context.Context, tailnet *sharedClient, r remote, o connectOptions, job string, keys sessionKeys, limit time.Duration) (time.Time, error) {
-	if limit > 0 {
-		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeout(ctx, limit)
-		defer cancel()
-	}
-	const queueCheckInterval = 15 * time.Second
-	name := o.session
-	lastState := ""
-	var started time.Time        // when the job was first seen running
-	nextQueueCheck := time.Now() // check at once: reports the job as pending
-	for {
-		online, err := tailnet.online(ctx, name)
-		if err != nil {
-			return time.Time{}, waitError(ctx, err)
-		}
-		if online {
-			progress("connecting to %s", name)
-			if err := checkSession(ctx, tailnet, name, keys); err != nil {
-				return time.Time{}, waitError(ctx, err)
-			}
-			if started.IsZero() {
-				started = time.Now()
-			}
-			return started, nil
-		}
-		if !time.Now().Before(nextQueueCheck) {
-			// A failed check is not an error: the cluster may be briefly out of
-			// reach, or not know the job yet, while the job is fine.
-			// The short timeout keeps it from holding up the session.
-			checkCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
-			state, ended, err := r.jobState(checkCtx, job)
-			cancel()
-			if err == nil {
-				if ended {
-					return time.Time{}, jobEndedError(ctx, r, name, job, state)
-				}
-				if state != lastState {
-					progress("job %s is %s", job, state)
-					lastState = state
-					if state == "RUNNING" && started.IsZero() {
-						started = time.Now()
-						if o.container != nil {
-							progress("starting the container; the first time, this includes downloading the image")
-						}
-					}
-				}
-			}
-			nextQueueCheck = time.Now().Add(queueCheckInterval)
-		}
-		select {
-		case <-ctx.Done():
-			return time.Time{}, waitError(ctx, ctx.Err())
-		case <-time.After(time.Second):
-		}
-	}
-}
-
-// jobEndedError reports a job that ended too early, with what it printed: its
-// output is removed from the cluster with the session.
-func jobEndedError(ctx context.Context, r remote, name, job, state string) error {
-	printed := "it printed nothing"
-	if out, err := r.jobOutput(ctx, name, job); err != nil {
-		printed = fmt.Sprintf("its output could not be read: %v", err)
-	} else if out != "" {
-		printed = "it printed:\n" + out
-	}
-	return fmt.Errorf("job %s ended (%s) before its agent joined the tailnet; %s", job, state, printed)
-}
-
-// waitError names the reason a wait ended.
-func waitError(ctx context.Context, err error) error {
-	switch {
-	case errors.Is(ctx.Err(), context.DeadlineExceeded):
-		return errors.New("the session did not start within the time given with --wait")
-	case ctx.Err() != nil:
-		return errors.New("interrupted")
-	}
-	return err
-}
-
-// checkSession logs in to the agent with the session's keys and disconnects,
-// to confirm that the session is usable. The agent's node appears on the
-// tailnet shortly before its ssh server listens, so a refused connection is
-// retried.
-func checkSession(ctx context.Context, tailnet *sharedClient, name string, keys sessionKeys) error {
-	clientKey, err := ssh.ParsePrivateKey([]byte(keys.clientPrivate))
-	if err != nil {
-		return err
-	}
-	hostKey, _, _, _, err := ssh.ParseAuthorizedKey([]byte(keys.hostPublic))
-	if err != nil {
-		return err
-	}
-	deadline := time.Now().Add(30 * time.Second)
-	for {
-		err := func() error {
-			conn, err := tailnet.dial(ctx, name, 10*time.Second)
-			if err != nil {
-				return err
-			}
-			defer conn.Close()
-			conn.SetDeadline(time.Now().Add(10 * time.Second))
-			sshConn, _, _, err := ssh.NewClientConn(conn, name, &ssh.ClientConfig{
-				User:            "alps",
-				Auth:            []ssh.AuthMethod{ssh.PublicKeys(clientKey)},
-				HostKeyCallback: ssh.FixedHostKey(hostKey),
-				Timeout:         10 * time.Second,
-			})
-			if err != nil {
-				return err
-			}
-			return sshConn.Close()
-		}()
-		if err == nil {
-			return nil
-		}
-		if ctx.Err() != nil || time.Now().After(deadline) {
-			return fmt.Errorf("the agent of %s is on the tailnet, but the session check failed: %w", name, err)
-		}
-		time.Sleep(time.Second)
-	}
 }
 
 func progress(format string, args ...any) {
