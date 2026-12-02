@@ -39,6 +39,7 @@ The rest of this section:
 * [Life of a session][ref-design-lifecycle]: what `alps connect` does, and what the client records.
 * [The agent][ref-design-agent]: the ssh server in the job.
 * [How ssh reaches a session][ref-design-proxy]: the ssh options, the proxy and the background process.
+* [Containers][ref-design-container]: how a session runs in a container.
 * [Security][ref-design-security]: keys and secrets.
 
 [](){#ref-design-optimizations}

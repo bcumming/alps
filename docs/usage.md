@@ -44,8 +44,10 @@ The session keeps running until the job's time limit.
 | `--session`, `-s` | name of the session | see below |
 | `--uenv` | [uenv](https://docs.cscs.ch/software/uenv/) to start in the session | none |
 | `--view` | uenv view; needs `--uenv` | none |
+| `--edf` | run the session in the [container][ref-usage-container] that this EDF describes | none |
+| `--image` | run the session in a [container][ref-usage-container] with this image | none |
 | `--config` | take the options from a [named configuration][ref-usage-config] | none |
-| `--wait`, `-w` | cancel the job if it has not started after this long, such as `10m` | wait until it starts |
+| `--wait`, `-w` | cancel the job if the session has not started after this long, such as `10m`; includes the download of an image | wait until it starts |
 | `--auth-key-file`, `-k` | file with the auth key for the job | `~/.config/alps/auth-key` |
 | `--client-auth-key-file` | join your machine to the tailnet with this auth key instead of a browser login | browser login |
 | `--agent-binary` | agent build to copy to the cluster | found beside `alps` |
@@ -71,6 +73,40 @@ FirecREST sometimes refuses requests for a few minutes because its own connectio
 To change the default, set `via: ssh` in the [configuration file][ref-usage-config].
 `alps stop` uses the way in which the session was started, unless you give it `--via`.
 
+[](){#ref-usage-container}
+### Containers
+
+A session can run in a container of the CSCS [Container Engine](https://docs.cscs.ch/software/container-engine/).
+There are three ways to describe it:
+
+```console
+$ alps connect --cluster daint --image ubuntu:24.04     # an image
+$ alps connect --cluster daint --edf ./pytorch.toml     # an EDF on your machine
+$ alps connect --cluster daint --edf cpe-gnu-26.03      # an EDF on the cluster
+```
+
+* **`--image`** takes an image in a registry, with a name as for docker, such as `nvcr.io/nvidia/pytorch:24.01-py3`.
+  `$SCRATCH` and `$STORE` are mounted, if they are set on the cluster, and the session starts in `$SCRATCH`.
+  The home directory is not mounted.
+* **`--edf`** takes an [environment definition file](https://docs.cscs.ch/software/container-engine/edf/), for control over mounts, variables and the rest.
+  A value with a `/`, or that ends in `.toml`, is a file on your machine, which `alps` copies to the cluster for the session.
+  Anything else is the name of an EDF on the cluster, in `~/.edf` or provided by CSCS.
+
+Shells, commands, file transfer and forwarded ports are all in the container.
+`--uenv`, `--edf` and `--image` exclude each other.
+
+The first session with an image downloads it, which can take minutes and counts towards the time limit.
+
+!!! note "Limits"
+    * Files that are not in a mounted directory are lost when the session ends.
+    * An image has GPUs if it sets `NVIDIA_VISIBLE_DEVICES`, as those of NVIDIA do.
+      For others, set it to `all` in the `[env]` table of an EDF.
+    * `srun` does not work in the container.
+      For parallel programs, use a session without a container, and `alps exec test -- srun --environment=<edf> ...`.
+    * Images based on Alpine Linux need an EDF with a [workaround](https://docs.cscs.ch/software/container-engine/known-issue/#compatibility-with-alpine-linux).
+    * With `entrypoint = true`, the entrypoint of the image has to run the command that it is given.
+    * In a local EDF, `base_environment` has to be a name or an absolute path on the cluster, because only the one file is copied.
+
 [](){#ref-usage-config}
 ### Named configurations
 
@@ -86,6 +122,10 @@ sessions:
       uenv:
         name: prgenv-gnu/25.6:v2
         view: default
+    - name: pytorch
+      cluster: daint
+      container:
+        edf: ./pytorch.toml      # or image: ubuntu:24.04
 ```
 
 ```console
@@ -95,6 +135,8 @@ $ alps ssh daint-debug
 
 Only `name` is required in an entry.
 An option on the command line wins over the value in the file.
+`--uenv`, `--edf` or `--image` replaces the uenv or container in the file.
+The path of an EDF is relative to the directory of `sessions.yaml`.
 The file can also set these at the top level:
 
 * `auth-key-file`: the file with the Tailscale auth key for jobs;
@@ -221,7 +263,7 @@ On the cluster:
 | Path | Content |
 |---|---|
 | `~/.local/share/alps/alps-<machine type>` | the agent build |
-| `~/.local/state/alps/sessions/<session>/` | the job's output, in `job-<id>.out` |
+| `~/.local/state/alps/sessions/<session>/` | the job's output, in `job-<id>.out`, and the EDFs of a container |
 
-If a session fails to start, `alps connect` prints the end of the job's output and removes the file.
-`alps stop` removes it too; a session that ends at its time limit leaves it behind.
+If a session fails to start, `alps connect` prints the end of the job's output and removes the files.
+`alps stop` removes them too; a session that ends at its time limit leaves them behind.

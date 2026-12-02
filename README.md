@@ -19,7 +19,7 @@ other there. The job is submitted through
 ssh. A session survives a closed laptop or a
 change of network, and lasts until the job's time limit.
 
-Status: tested end to end on Daint only.
+Status: tested on Daint, and with short sessions on Eiger and Clariden.
 
 ## Build
 
@@ -105,6 +105,8 @@ Ctrl-C while it waits cancels the job.
 | `--session`, `-s` | name of the session | see below |
 | `--uenv` | uenv to start in the session | none |
 | `--view` | uenv view; needs `--uenv` | none |
+| `--edf` | run in a container: an EDF on your machine (`./pytorch.toml`), or the name of one on the cluster | none |
+| `--image` | run in a container with this image, such as `ubuntu:24.04`, with `$SCRATCH` and `$STORE` mounted | none |
 | `--config` | take the options from a named entry of the configuration file | none |
 | `--auth-key-file`, `-k` | file with the auth key for the job | `~/.config/alps/auth-key` |
 | `--wait`, `-w` | give up and cancel the job if it has not started after this long | wait until it starts |
@@ -128,6 +130,10 @@ sessions:
       uenv:
         name: prgenv-gnu/25.6:v2
         view: default
+    - name: pytorch
+      cluster: daint
+      container:
+        edf: ./pytorch.toml      # or image: ubuntu:24.04
 ```
 
 ```

@@ -329,7 +329,7 @@ func startTestAgent(t *testing.T) (sshPath string, options func(name string) []s
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv := newAgentServer(hostKey, clientKey)
+	srv := newAgentServer(hostKey, clientKey, findShell(false, os.Getenv("SHELL"), "/bin/bash", "/bin/sh"))
 	go srv.Serve(ln)
 	t.Cleanup(func() { srv.Close() })
 	_, port, _ := net.SplitHostPort(ln.Addr().String())

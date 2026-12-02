@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -23,7 +24,8 @@ import (
 
 func cmdAgent(args []string) error {
 	fs := pflag.NewFlagSet("alps agent", pflag.ExitOnError)
-	sessionPath := fs.StringP("session", "s", "", "agent session file written by 'alps connect' (required)")
+	sessionPath := fs.StringP("session", "s", "", "agent session file written by 'alps connect', or - for standard input (required)")
+	inContainer := fs.Bool("container", false, "the agent runs in a container")
 	keep := fs.Bool("keep-session-file", false, "do not delete the session file after reading it")
 	verbose := fs.BoolP("verbose", "v", false, "print the tailnet backend's log")
 	fs.Parse(args)
@@ -32,13 +34,19 @@ func cmdAgent(args []string) error {
 	}
 
 	var sess agentSession
-	if err := readPrivate(*sessionPath, &sess); err != nil {
-		return err
-	}
-	// The file holds the auth key, so it should not outlive its one use.
-	if !*keep {
-		if err := os.Remove(*sessionPath); err != nil {
+	if *sessionPath == "-" {
+		if err := json.NewDecoder(os.Stdin).Decode(&sess); err != nil {
+			return fmt.Errorf("the session on standard input: %w", err)
+		}
+	} else {
+		if err := readPrivate(*sessionPath, &sess); err != nil {
 			return err
+		}
+		// The file holds the auth key, so it should not outlive its one use.
+		if !*keep {
+			if err := os.Remove(*sessionPath); err != nil {
+				return err
+			}
 		}
 	}
 	hostKey, err := ssh.ParsePrivateKey([]byte(sess.HostPrivateKey))
@@ -53,6 +61,10 @@ func cmdAgent(args []string) error {
 	// The node's identity is used for this run only: keep it on node-local
 	// storage and remove it at exit.
 	stateDir, err := os.MkdirTemp("", "alps-agent-")
+	if err != nil {
+		// $TMPDIR of the host need not exist in a container.
+		stateDir, err = os.MkdirTemp("/tmp", "alps-agent-")
+	}
 	if err != nil {
 		return err
 	}
@@ -78,7 +90,7 @@ func cmdAgent(args []string) error {
 	if err != nil {
 		return err
 	}
-	srv := newAgentServer(hostKey, clientKey)
+	srv := newAgentServer(hostKey, clientKey, findShell(*inContainer, os.Getenv("SHELL"), "/bin/bash", "/bin/sh"))
 	go func() {
 		<-ctx.Done()
 		srv.Close()
@@ -97,9 +109,9 @@ func cmdAgent(args []string) error {
 
 // newAgentServer returns the agent's ssh server: it presents hostKey and lets
 // in only the holder of clientKey.
-func newAgentServer(hostKey ssh.Signer, clientKey ssh.PublicKey) *gssh.Server {
+func newAgentServer(hostKey ssh.Signer, clientKey ssh.PublicKey, sh userShell) *gssh.Server {
 	return &gssh.Server{
-		Handler:     serveSession,
+		Handler:     sh.serveSession,
 		HostSigners: []gssh.Signer{hostKey},
 		PublicKeyHandler: func(_ gssh.Context, key gssh.PublicKey) bool {
 			return gssh.KeysEqual(key, clientKey)
@@ -133,21 +145,47 @@ func serveSFTP(s gssh.Session) {
 	s.Exit(0)
 }
 
-// serveSession runs the user's shell, or one command, for a client.
-func serveSession(s gssh.Session) {
-	shell := os.Getenv("SHELL")
-	if shell == "" {
-		shell = "/bin/bash"
+// userShell is the shell that the agent starts for a client.
+type userShell struct {
+	path  string
+	login bool // start it as a login shell if it is interactive
+}
+
+// findShell chooses the shell: the user's own if it exists, or else the first
+// of the others that does.
+func findShell(inContainer bool, own string, others ...string) userShell {
+	// Not a login shell in a container: /etc/profile of many images sets PATH
+	// again, and so undoes what the image or the EDF set.
+	sh := userShell{login: !inContainer}
+	candidates := append([]string{own}, others...)
+	if inContainer && own == "/bin/sh" {
+		// The Container Engine's default, for an image that does not set one.
+		candidates = others
 	}
+	for _, path := range candidates {
+		if info, err := os.Stat(path); err == nil && info.Mode().IsRegular() && info.Mode()&0o111 != 0 {
+			sh.path = path
+			return sh
+		}
+	}
+	sh.path = "/bin/sh"
+	return sh
+}
+
+// serveSession runs the user's shell, or one command, for a client.
+func (sh userShell) serveSession(s gssh.Session) {
 	var cmd *exec.Cmd
 	if raw := s.RawCommand(); raw != "" {
-		cmd = exec.Command(shell, "-c", raw)
+		cmd = exec.Command(sh.path, "-c", raw)
+	} else if sh.login {
+		cmd = exec.Command(sh.path, "-l")
 	} else {
-		cmd = exec.Command(shell, "-l")
+		cmd = exec.Command(sh.path)
 	}
 	// Start from the agent's own environment, so the session sees what the
 	// job sees, including the SLURM_* variables.
-	cmd.Env = append(os.Environ(), s.Environ()...)
+	cmd.Env = append(os.Environ(), "SHELL="+sh.path)
+	cmd.Env = append(cmd.Env, s.Environ()...)
 
 	ptyReq, winCh, isPty := s.Pty()
 	var err error

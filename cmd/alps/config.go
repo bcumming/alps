@@ -38,6 +38,11 @@ type configSession struct {
 		Name string `yaml:"name"`
 		View string `yaml:"view"`
 	} `yaml:"uenv"`
+	// Container has one of the two.
+	Container struct {
+		EDF   string `yaml:"edf"`   // as for --edf; a path is relative to this file
+		Image string `yaml:"image"` // as for --image
+	} `yaml:"container"`
 }
 
 func configDir() string {

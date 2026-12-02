@@ -91,6 +91,11 @@ func (r *f7tRemote) submit(ctx context.Context, o jobOptions, agentFile []byte) 
 			return "", err
 		}
 	}
+	if o.container != nil && o.container.file != nil {
+		if err := r.api.upload(ctx, dir, edfFileName, o.container.file); err != nil {
+			return "", err
+		}
+	}
 	// The secrets go in a file, not in the script: Slurm keeps job scripts.
 	if err := r.api.upload(ctx, dir, "agent.json", agentFile); err != nil {
 		return "", err

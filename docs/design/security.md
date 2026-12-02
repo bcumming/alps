@@ -21,4 +21,10 @@ The agent is reachable by every node on your tailnet, so it does not rely on the
   Uploading of the tailnet node's logs to Tailscale is disabled: they contain the names and addresses of the machines.
 * **Names.**
   A session name becomes a tailnet host name and part of file paths and shell commands, so it is restricted to a DNS label.
-  The names of the uenv and view are part of the job script, and are restricted to the characters that such names use.
+  The names of the uenv, view, EDF and image are part of the job script, and are restricted to the characters that such names use.
+* **EDFs.**
+  The copy of a local EDF is a file in the session's private directory.
+  It is not part of the job script, because an EDF can set variables that are secret.
+* **Containers** limit what programs in a session can see of the file systems.
+  With `--image` the home directory is not mounted.
+  They are no protection against a malicious image: it has your rights on what is mounted, and the network.

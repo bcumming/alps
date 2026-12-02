@@ -19,6 +19,7 @@ nav = [
     {"Life of a session" = "design/lifecycle.md"},
     {"The agent" = "design/agent.md"},
     {"How ssh reaches a session" = "design/ssh.md"},
+    {"Containers" = "design/container.md"},
     {"Security" = "design/security.md"},
   ]},
   {"Experiments" = [

@@ -116,6 +116,7 @@ type jobOptions struct {
 	account   string
 	uenv      string
 	view      string
+	container *container  // nil for none
 	agent     *agentBuild // the agent build to install, or nil if it is there
 }
 
@@ -189,6 +190,10 @@ func jobScript(home, arch string, o jobOptions, install bool) string {
 	if install && o.agent != nil {
 		b.WriteString(o.agent.installScript(`cat "$dir"/`+o.agent.partPrefix()+`* | `, "$SLURM_JOB_ID"))
 		b.WriteString(`rm -f "$dir"/agent-*.gz.*` + "\n")
+	}
+	if o.container != nil {
+		b.WriteString(o.container.startScript())
+		return b.String()
 	}
 	// The agent refuses a session file that others can read. An uploaded file
 	// can be such; until now the mode of the directory protected it.

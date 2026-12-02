@@ -17,7 +17,7 @@ The job is submitted through [FirecREST](https://docs.cscs.ch/access/firecrest/)
 A session survives a closed laptop or a change of network, and lasts until the job's time limit.
 
 !!! warning "Status"
-    `alps` has been tested end to end on Daint only.
+    `alps` has been tested on Daint, and with short sessions on Eiger and Clariden, but not on Santis.
 
 * [Quick start][ref-quickstart]: build `alps` and start your first session.
 * [Usage][ref-usage]: start, use, list and stop sessions.

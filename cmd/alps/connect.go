@@ -11,6 +11,7 @@ import (
 	"maps"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"slices"
 	"strings"
 	"syscall"
@@ -36,6 +37,7 @@ type connectOptions struct {
 	account   string
 	uenv      string
 	view      string
+	container *container // nil for none
 }
 
 // resolveOptions combines the sources of the session's options. A flag given
@@ -64,8 +66,9 @@ func resolveOptions(fs *pflag.FlagSet, cfg configFile) (connectOptions, error) {
 	o.via = pick("via", cmp.Or(preset.Via, cfg.Via), defaultVia)
 	o.partition = pick("partition", preset.Partition, defaultPartition)
 	o.account = pick("account", preset.Account, "")
-	o.uenv = pick("uenv", preset.Uenv.Name, "")
-	o.view = pick("view", preset.Uenv.View, "")
+	if err := o.resolveEnvironment(fs, preset); err != nil {
+		return o, err
+	}
 	// A session started from a configuration takes its name, so that
 	// 'alps connect --config daint-debug' is followed by 'alps ssh daint-debug'.
 	o.session = pick("session", preset.Name, "")
@@ -78,14 +81,6 @@ func resolveOptions(fs *pflag.FlagSet, cfg configFile) (connectOptions, error) {
 	}
 	if err := checkVia(o.via); err != nil {
 		return o, err
-	}
-	if o.view != "" && o.uenv == "" {
-		return o, errors.New("--view needs --uenv")
-	}
-	for _, v := range []string{o.uenv, o.view} {
-		if v != "" && !uenvRE.MatchString(v) {
-			return o, fmt.Errorf("invalid name of a uenv or view: %q", v)
-		}
 	}
 	var err error
 	if o.limit, err = parseTimeLimit(pick("time", preset.Time, defaultTimeLimit)); err != nil {
@@ -107,6 +102,57 @@ func resolveOptions(fs *pflag.FlagSet, cfg configFile) (connectOptions, error) {
 	return o, nil
 }
 
+// resolveEnvironment sets the uenv or the container of the session. They
+// exclude each other, so one of them on the command line replaces whichever the
+// named configuration has.
+func (o *connectOptions) resolveEnvironment(fs *pflag.FlagSet, preset configSession) error {
+	o.uenv, o.view = preset.Uenv.Name, preset.Uenv.View
+	edf, image := preset.Container.EDF, preset.Container.Image
+	edfDir := filepath.Dir(configPath())
+	given := 0
+	for _, flag := range []string{"uenv", "edf", "image"} {
+		if fs.Changed(flag) {
+			given++
+		}
+	}
+	if given > 0 {
+		o.uenv, _ = fs.GetString("uenv")
+		edf, _ = fs.GetString("edf")
+		image, _ = fs.GetString("image")
+		o.view, edfDir = "", ""
+	}
+	if fs.Changed("view") {
+		o.view, _ = fs.GetString("view")
+	}
+
+	set := 0
+	for _, v := range []string{o.uenv, edf, image} {
+		if v != "" {
+			set++
+		}
+	}
+	switch {
+	case given > 1:
+		return errors.New("--uenv, --edf and --image exclude each other")
+	case set > 1:
+		return fmt.Errorf("the configuration %s has more than one of a uenv, an EDF and an image", preset.Name)
+	case o.view != "" && o.uenv == "":
+		return errors.New("--view needs --uenv")
+	}
+	for _, v := range []string{o.uenv, o.view} {
+		if v != "" && !uenvRE.MatchString(v) {
+			return fmt.Errorf("invalid name of a uenv or view: %q", v)
+		}
+	}
+	var err error
+	if edf != "" {
+		o.container, err = edfContainer(edf, edfDir)
+	} else if image != "" {
+		o.container, err = imageContainer(image)
+	}
+	return err
+}
+
 // connectFlags defines the flags of 'alps connect'.
 func connectFlags() *pflag.FlagSet {
 	fs := pflag.NewFlagSet("alps connect", pflag.ExitOnError)
@@ -118,6 +164,8 @@ func connectFlags() *pflag.FlagSet {
 	fs.String("config", "", "take the options from this entry of "+configPath())
 	fs.String("uenv", "", "uenv to start in the session")
 	fs.String("view", "", "uenv view; needs --uenv")
+	fs.String("edf", "", "run the session in the container that this EDF describes: a file on this machine (with a '/', or ending in .toml), or the name of an EDF on the cluster")
+	fs.String("image", "", "run the session in a container with this image, such as ubuntu:24.04, with $SCRATCH and $STORE mounted")
 	fs.StringP("account", "A", "", "Slurm account to charge (default: your primary project)")
 	fs.StringP("auth-key-file", "k", "", "file with the tailnet auth key for the job (default: 'auth-key-file' in the configuration, or "+defaultAuthKeyPath()+")")
 	fs.String("client-auth-key-file", "", "join this machine to the tailnet with this auth key instead of a browser login")
@@ -207,6 +255,7 @@ func cmdConnect(args []string) error {
 		account:   o.account,
 		uenv:      o.uenv,
 		view:      o.view,
+		container: o.container,
 		agent:     agent,
 	}, agentFile)
 	if err != nil {
@@ -214,7 +263,7 @@ func cmdConnect(args []string) error {
 	}
 	progress("submitted job %s", job)
 
-	started, err := waitForSession(ctx, tailnet, r, o.session, job, keys, wait)
+	started, err := waitForSession(ctx, tailnet, r, o, job, keys, wait)
 	if err != nil {
 		// Do not leave a job, or the session file with its auth key, behind.
 		progress("cancelling job %s", job)
@@ -283,16 +332,18 @@ func agentToInstall(ctx context.Context, r remote, arch, path string) (*agentBui
 }
 
 // waitForSession waits until the job's agent is on the tailnet and accepts
-// the session key, and returns the time at which it did. It fails if the job
-// leaves the queue first.
-func waitForSession(ctx context.Context, tailnet *sharedClient, r remote, name, job string, keys sessionKeys, limit time.Duration) (time.Time, error) {
+// the session key, and returns the time at which the job started. It fails if
+// the job leaves the queue first.
+func waitForSession(ctx context.Context, tailnet *sharedClient, r remote, o connectOptions, job string, keys sessionKeys, limit time.Duration) (time.Time, error) {
 	if limit > 0 {
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(ctx, limit)
 		defer cancel()
 	}
 	const queueCheckInterval = 15 * time.Second
+	name := o.session
 	lastState := ""
+	var started time.Time        // when the job was first seen running
 	nextQueueCheck := time.Now() // check at once: reports the job as pending
 	for {
 		online, err := tailnet.online(ctx, name)
@@ -304,7 +355,10 @@ func waitForSession(ctx context.Context, tailnet *sharedClient, r remote, name, 
 			if err := checkSession(ctx, tailnet, name, keys); err != nil {
 				return time.Time{}, waitError(ctx, err)
 			}
-			return time.Now(), nil
+			if started.IsZero() {
+				started = time.Now()
+			}
+			return started, nil
 		}
 		if !time.Now().Before(nextQueueCheck) {
 			// A failed check is not an error: the cluster may be briefly out of
@@ -320,6 +374,12 @@ func waitForSession(ctx context.Context, tailnet *sharedClient, r remote, name, 
 				if state != lastState {
 					progress("job %s is %s", job, state)
 					lastState = state
+					if state == "RUNNING" && started.IsZero() {
+						started = time.Now()
+						if o.container != nil {
+							progress("starting the container; the first time, this includes downloading the image")
+						}
+					}
 				}
 			}
 			nextQueueCheck = time.Now().Add(queueCheckInterval)

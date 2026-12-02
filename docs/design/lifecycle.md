@@ -52,6 +52,7 @@ sequenceDiagram
     `exec` makes the agent the job's process, so it gets the signal when the job ends.
     `--uenv` and `--view` are options of the uenv Slurm plugin: the environment is set for the whole job.
     The other options of the job are fields of the request.
+    In a [container][ref-design-container] the last two lines are different.
 
 6. **Wait.**
     Every second the client looks for an online tailnet node named after the session.
@@ -126,7 +127,7 @@ The client records each session in `~/.local/state/alps/sessions/<session>/`:
 | `key` | the client's private key |
 | `known_hosts` | the agent's host key |
 
-The end time is the time the session first answered plus the time limit.
+The end time is the time the client first saw the job running plus the time limit.
 The client does not ask the cluster whether a session is alive: it is running until its end time.
 Any command that lists sessions deletes the records of those past it.
 

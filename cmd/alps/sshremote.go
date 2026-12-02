@@ -104,6 +104,17 @@ func (r *sshRemote) submit(ctx context.Context, o jobOptions, agentFile []byte) 
 			}
 		}
 	}()
+	if o.container != nil && o.container.file != nil {
+		// In a file and not in the job script, which Slurm keeps: an EDF can
+		// set variables that are secret.
+		if _, err := r.run(ctx, `
+umask 077
+d="`+dir+`"
+mkdir -p "$d" && chmod 700 "$d" && cat > "$d/`+edfFileName+`"
+`, bytes.NewReader(o.container.file)); err != nil {
+			return "", err
+		}
+	}
 	// sbatch on Alps has no default account. The primary group is the user's
 	// primary project.
 	account := `"$(id -gn)"`
