@@ -1,0 +1,118 @@
+[project]
+site_url  = "https://bcumming.github.io/alps/"
+site_name = "alps"
+site_description = "Interactive sessions on Alps compute nodes, reached with ssh over a tailnet."
+# Repository: link in the top right corner, and "edit this page" on each page
+repo_url = "https://github.com/bcumming/alps"
+repo_name = "bcumming/alps"
+edit_uri = "edit/main/docs/"
+docs_dir  = "docs"
+
+extra_css = ["stylesheets/extra.css"]
+
+nav = [
+  {"Welcome" = "index.md"},
+  {"Quick start" = "quickstart.md"},
+  {"Usage" = "usage.md"},
+  {"Design" = [
+    "design/index.md",
+    {"Life of a session" = "design/lifecycle.md"},
+    {"The agent" = "design/agent.md"},
+    {"How ssh reaches a session" = "design/ssh.md"},
+    {"Security" = "design/security.md"},
+  ]},
+]
+
+# Validation: the docs are built with --strict, so every one of these is an
+# error that fails the build.
+# Unresolved autorefs are always reported, and are not configurable here.
+[project.validation]
+# a link to a page that does not exist
+invalid_links = true
+# a link to an anchor that does not exist on the target page
+invalid_link_anchors = true
+# must stay disabled: every [text][ref-...] link in the docs is an autoref, not
+# a Markdown reference link, so this would flag all of them
+unresolved_references = false
+unresolved_footnotes = true
+unused_definitions = true
+unused_footnotes = true
+shadowed_definitions = true
+shadowed_footnotes = true
+
+[project.theme]
+# "classic" reproduces the Material for MkDocs look
+variant    = "classic"
+language   = "en"
+features   = [
+  "content.code.copy",
+  # add an "edit this page" icon on each page
+  "content.action.edit",
+  "navigation.indexes",
+  "search.share",
+  "navigation.instant",
+  "navigation.tracking",
+  "navigation.path",
+  "navigation.top",
+  "content.code.annotate",
+]
+
+[project.theme.font]
+text = "Roboto"
+code = "Roboto Mono"
+
+[project.theme.icon]
+# set the icon for "edit this page"
+edit = "material/pencil"
+
+# Palette toggle for automatic mode
+[[project.theme.palette]]
+media  = "(prefers-color-scheme)"
+toggle = {icon = "material/brightness-auto", name = "Switch to light mode"}
+
+# Palette toggle for light mode
+[[project.theme.palette]]
+media   = "(prefers-color-scheme: light)"
+scheme  = "default"
+primary = "white"
+accent  = "blue"
+toggle  = {icon = "material/brightness-7", name = "Switch to dark mode"}
+
+# Palette toggle for dark mode
+[[project.theme.palette]]
+media   = "(prefers-color-scheme: dark)"
+scheme  = "slate"
+primary = "white"
+accent  = "blue"
+toggle  = {icon = "material/brightness-4", name = "Switch to auto mode"}
+
+[project.plugins.search]
+
+# autorefs is built into zensical, but has to be enabled explicitly
+[project.plugins.autorefs]
+
+[project.markdown_extensions.admonition]
+[project.markdown_extensions.attr_list]
+[project.markdown_extensions.def_list]
+[project.markdown_extensions.footnotes]
+[project.markdown_extensions.md_in_html]
+[project.markdown_extensions.tables]
+# convert ascii dashes, quotes and ellipses to their HTML equivalents
+[project.markdown_extensions.smarty]
+[project.markdown_extensions.pymdownx.details]
+[project.markdown_extensions.pymdownx.emoji]
+emoji_index = "zensical.extensions.emoji.twemoji"
+emoji_generator = "zensical.extensions.emoji.to_svg"
+[project.markdown_extensions.pymdownx.keys]
+[project.markdown_extensions.pymdownx.highlight]
+anchor_linenums = true
+line_spans = "__span"
+pygments_lang_class = true
+[project.markdown_extensions.pymdownx.superfences]
+custom_fences = [
+  {name = "mermaid", class = "mermaid", format = "pymdownx.superfences.fence_code_format"},
+]
+[project.markdown_extensions.pymdownx.tabbed]
+alternate_style = true
+[project.markdown_extensions.toc]
+permalink = true

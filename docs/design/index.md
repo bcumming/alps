@@ -1,0 +1,38 @@
+[](){#ref-design}
+# Design
+
+`alps` is one program.
+On your machine it is the *client*; in the job it runs as `alps agent`, the *agent*.
+The agent builds `alps-linux-<arch>` are the same source compiled for the clusters.
+
+```mermaid
+flowchart LR
+    subgraph laptop [your machine]
+        ssh --> proxy[alps proxy]
+        connect[alps connect]
+    end
+    subgraph cluster
+        login[login node]
+        subgraph job [Slurm job on a compute node]
+            agent[alps agent] --> shell
+        end
+    end
+    connect -- "ssh: sbatch, squeue, scancel" --> login
+    login -. Slurm .-> job
+    proxy == "ssh over the tailnet" ==> agent
+```
+
+There are two paths to the cluster:
+
+* **Control**: the system `ssh <cluster>` to the login node, used only to install the agent and to submit, query and cancel the job.
+* **Data**: ssh from your machine straight to the agent on the compute node, over the tailnet.
+
+The data path does not pass through the login node.
+Both ends make outgoing connections only, which is why it works for a compute node that accepts no incoming connections and for a laptop behind NAT.
+
+The rest of this section:
+
+* [Life of a session][ref-design-lifecycle]: what `alps connect` does, and what the client records.
+* [The agent][ref-design-agent]: the ssh server in the job.
+* [How ssh reaches a session][ref-design-proxy]: the ssh options, the proxy and the tailnet.
+* [Security][ref-design-security]: keys and secrets.

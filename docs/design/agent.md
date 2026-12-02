@@ -1,0 +1,26 @@
+[](){#ref-design-agent}
+# The agent
+
+`alps agent` is a single-user ssh server.
+It runs as you, with no privileges, as the process of the job.
+
+On start it:
+
+1. reads `agent.json` and deletes it;
+2. joins the tailnet as an ephemeral node named after the session, using the auth key, with its state in a temporary directory;
+3. listens for ssh on port 22 of its tailnet address.
+   That port exists only inside the agent process: it is not a port of the compute node.
+
+It accepts one client key, and ignores the user name.
+For that client it serves:
+
+| Request | What the agent does |
+|---|---|
+| shell | runs `$SHELL -l` on a pseudo-terminal, or `/bin/bash` if `SHELL` is not set |
+| command | runs `$SHELL -c <command>` |
+| `sftp` subsystem | serves your files, for `scp` and `sftp` |
+| `direct-tcpip` | connects to a port of the node, for `ssh -L` |
+
+Each process starts with the agent's own environment, so it sees what the job sees, plus any variables the client sends.
+
+On `SIGTERM`, at the time limit or from `scancel`, the agent closes the server, logs out of the tailnet so that its node is removed at once, and deletes its state.

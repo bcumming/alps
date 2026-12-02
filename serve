@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+
+# use uv to run zensical with its dependencies installed
+#   ./serve          live preview at http://127.0.0.1:8000/
+#   ./serve build    build the site in site/
+cd "$(dirname "${BASH_SOURCE[0]}")"
+uv tool run --with-requirements ./requirements.txt zensical ${@:-serve}

@@ -1,0 +1,162 @@
+[](){#ref-usage}
+# Usage
+
+A *session* is a Slurm job on a compute node that you reach with ssh.
+Each session has a name, which you give to the other commands.
+
+| Command | What it does |
+|---|---|
+| [`alps connect`][ref-usage-connect] | start a session |
+| [`alps ssh`][ref-usage-ssh] | run ssh in a session |
+| [`alps status`][ref-usage-manage] | list the running sessions |
+| [`alps stop`][ref-usage-manage] | end a session |
+| [`alps setup-ssh`][ref-usage-plain-ssh] | let plain `ssh`, `scp` and editors reach sessions |
+| [`alps ssh-config`][ref-usage-plain-ssh] | print the ssh configuration entry for a session |
+
+All of them run on your own machine, and list their flags with `--help`.
+
+[](){#ref-usage-connect}
+## Start a session
+
+```console
+$ alps connect --cluster daint --time 30m --session test
+alps: joining the tailnet
+alps: checking the agent on daint
+alps: submitted job 1234567
+alps: job 1234567 is PENDING
+alps: job 1234567 is RUNNING
+alps: connecting to test
+connection test established
+```
+
+`alps connect` submits the job, waits until it runs and the session answers, and exits.
+The session keeps running until the job's time limit.
+++ctrl+c++ while it waits cancels the job.
+
+| Option | Meaning | Default |
+|---|---|---|
+| `--cluster`, `-c` | cluster to start the session on | required |
+| `--time`, `-t` | time limit: `10m`, `3h`, `1h30m`, `2d` | `30m` |
+| `--partition`, `-p` | Slurm partition | `normal` |
+| `--account`, `-A` | Slurm account to charge | your default account |
+| `--session`, `-s` | name of the session | see below |
+| `--uenv` | [uenv](https://docs.cscs.ch/software/uenv/) to start in the session | none |
+| `--view` | uenv view; needs `--uenv` | none |
+| `--config` | take the options from a [named configuration][ref-usage-config] | none |
+| `--wait`, `-w` | cancel the job if it has not started after this long, such as `10m` | wait until it starts |
+| `--auth-key-file`, `-k` | file with the auth key for the job | `~/.config/alps/auth-key` |
+| `--client-auth-key-file` | join your machine to the tailnet with this auth key instead of a browser login | browser login |
+| `--agent-binary` | agent build to copy to the cluster | found beside `alps` |
+| `--verbose`, `-v` | print the tailnet log | off |
+
+Without `--session`, the name is that of the configuration, or a generated one such as `daint-3f9a`.
+A name is made of lower-case letters, digits and `-`, at most 63 characters.
+It cannot be the name of a running session, or of the cluster.
+
+[](){#ref-usage-config}
+### Named configurations
+
+Describe the sessions you start often in `~/.config/alps/sessions.yaml`:
+
+```yaml title="~/.config/alps/sessions.yaml"
+sessions:
+    - name: daint-debug
+      cluster: daint
+      partition: debug
+      time: 30m
+      account: csstaff
+      uenv:
+        name: prgenv-gnu/25.6:v2
+        view: default
+```
+
+```console
+$ alps connect --config daint-debug
+$ alps ssh daint-debug
+```
+
+Only `name` is required in an entry.
+An option on the command line wins over the value in the file.
+The file can also set `auth-key-file:` at the top level.
+A misspelled key is an error.
+
+[](){#ref-usage-ssh}
+## Use a session
+
+`alps ssh <session>` runs the system `ssh` in the session.
+Everything after the session name is passed on to `ssh`:
+
+```console
+$ alps ssh test                               # interactive shell
+$ alps ssh test hostname                      # one command
+$ alps ssh test -N -L 8000:localhost:8000     # forward a port, no shell
+$ rsync -e "alps ssh" -a src/ test:src/       # tools that accept an ssh command
+```
+
+Shells and commands run inside the job's allocation, with the job's environment: the `SLURM_*` variables, and the uenv if you gave one.
+
+Forwarding a port of the compute node to your machine (`-L`) works.
+Remote forwarding (`-R`), ssh agent forwarding and X11 forwarding are not supported.
+
+[](){#ref-usage-plain-ssh}
+### Plain ssh, scp and editors
+
+Tools that only take a host name, such as `scp`, `sftp` and VS Code, need an entry in your ssh configuration.
+Run this once:
+
+```console
+$ alps setup-ssh
+```
+
+It adds one `Include` line at the top of `~/.ssh/config`, pointing at a file that `alps` keeps up to date.
+After that every running session is an ssh host:
+
+```console
+$ ssh test
+$ scp results.tar test:
+```
+
+To manage your ssh configuration yourself, `alps ssh-config <session>` prints the entry for one session.
+
+[](){#ref-usage-manage}
+## List and stop sessions
+
+```console
+$ alps status
+session  time-remaining  cluster
+--------------------------------
+test     21min           daint
+
+$ alps stop test
+session test stopped
+```
+
+`alps stop` cancels the job and removes the session's files from the cluster and from your machine.
+A session that reaches its time limit leaves the list by itself.
+
+If the job ended early and the cluster cannot be reached, `alps stop --local <session>` removes only the record on your machine.
+
+[](){#ref-usage-files}
+## Files
+
+On your machine:
+
+| Path | Content |
+|---|---|
+| `~/.config/alps/sessions.yaml` | named configurations |
+| `~/.config/alps/auth-key` | Tailscale auth key for jobs |
+| `~/.local/state/alps/tsnet/` | this machine's tailnet login |
+| `~/.local/state/alps/sessions/<session>/` | the session's private key, the agent's host key and the job details |
+| `~/.local/state/alps/ssh_config` | ssh entries for the running sessions |
+
+`$XDG_CONFIG_HOME` and `$XDG_STATE_HOME` replace `~/.config` and `~/.local/state` when they are set.
+
+On the cluster:
+
+| Path | Content |
+|---|---|
+| `~/.local/share/alps/alps-<machine type>` | the agent build |
+| `~/.local/state/alps/sessions/<session>/` | the job's output, in `job-<id>.out` |
+
+The job's output is the place to look when a session fails to start.
+`alps stop` removes it; a session that ends at its time limit leaves it behind.
