@@ -57,25 +57,25 @@ func TestSessions(t *testing.T) {
 
 	// A name is used once.
 	keys, _, _ := newSessionKeys("alpha", "k")
-	before, _ := os.ReadFile(sessionKeyPath("alpha"))
+	before, _ := os.ReadFile(files().sessionKey("alpha"))
 	if err := createSession(sessionRecord{Name: "alpha"}, keys); err == nil || !strings.Contains(err.Error(), "already") {
 		t.Errorf("a second session with the same name: %v", err)
 	}
-	if after, _ := os.ReadFile(sessionKeyPath("alpha")); !bytes.Equal(before, after) {
+	if after, _ := os.ReadFile(files().sessionKey("alpha")); !bytes.Equal(before, after) {
 		t.Error("the key of the first session was replaced")
 	}
-	if entries, _ := os.ReadDir(sessionsDir()); len(entries) != 2 {
+	if entries, _ := os.ReadDir(files().sessions()); len(entries) != 2 {
 		t.Errorf("files left: %v", entries)
 	}
-	if info, err := os.Stat(sessionKeyPath("alpha")); err != nil || info.Mode().Perm() != 0o600 {
+	if info, err := os.Stat(files().sessionKey("alpha")); err != nil || info.Mode().Perm() != 0o600 {
 		t.Errorf("key file: %v %v", info, err)
 	}
 
 	if err := writeSSHConfig(); err != nil {
 		t.Fatal(err)
 	}
-	data, _ := os.ReadFile(sshConfigPath())
-	for _, want := range []string{"Host alpha\n", "Host bravo\n", " proxy alpha\n", "IdentityFile \"" + sessionKeyPath("alpha") + "\""} {
+	data, _ := os.ReadFile(files().sshConfig())
+	for _, want := range []string{"Host alpha\n", "Host bravo\n", " proxy alpha\n", "IdentityFile \"" + files().sessionKey("alpha") + "\""} {
 		if !strings.Contains(string(data), want) {
 			t.Errorf("ssh_config lacks %q:\n%s", want, data)
 		}
@@ -94,7 +94,7 @@ func TestDamagedRecord(t *testing.T) {
 	}
 	for name, damage := range damages {
 		createTestSession(t, name, time.Hour)
-		if err := damage(sessionRecordPath(name)); err != nil {
+		if err := damage(files().sessionRecord(name)); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -117,7 +117,7 @@ func TestDamagedRecord(t *testing.T) {
 		if status := run([]string{"stop", "--local", name}, &stderr); status != 0 {
 			t.Errorf("stop --local %s: %s", name, stderr.String())
 		}
-		if _, err := os.Stat(sessionDir(name)); !errors.Is(err, fs.ErrNotExist) {
+		if _, err := os.Stat(files().session(name)); !errors.Is(err, fs.ErrNotExist) {
 			t.Errorf("%s was not removed", name)
 		}
 	}

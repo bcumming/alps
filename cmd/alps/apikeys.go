@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
-	"path/filepath"
 	"regexp"
 	"strings"
 )
@@ -18,27 +17,21 @@ type apiKeys struct {
 
 var apiKeysNameRE = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
 
-// apiKeysPath is the key file with the given name. The place and format are
-// those of the cscs-api-keys agent skill, so that one file serves every tool.
-func apiKeysPath(name string) string {
-	return filepath.Join(userConfigDir(), "cscs", "api-keys", name+".env")
+// The variables with the keys, in the environment or a key file.
+const apiIDVar, apiSecretVar = "CSCS_CLIENT_ID", "CSCS_CLIENT_SECRET"
+
+// apiKeysInEnvironment returns the keys in the environment, if both are there.
+// They are used instead of a key file.
+func apiKeysInEnvironment() (apiKeys, bool) {
+	k := apiKeys{id: os.Getenv(apiIDVar), secret: os.Getenv(apiSecretVar), source: "the environment"}
+	return k, k.id != "" && k.secret != ""
 }
 
-// loadAPIKeys returns the keys in the environment, or else those in the key
-// file with the given name ("" is "default").
-func loadAPIKeys(name string) (apiKeys, error) {
-	const idVar, secretVar = "CSCS_CLIENT_ID", "CSCS_CLIENT_SECRET"
-	k := apiKeys{id: os.Getenv(idVar), secret: os.Getenv(secretVar), source: "the environment"}
-	if k.id != "" && k.secret != "" {
+// loadAPIKeys returns the keys in the environment, or else those in a key file.
+func loadAPIKeys(path string) (apiKeys, error) {
+	if k, ok := apiKeysInEnvironment(); ok {
 		return k, nil
 	}
-	if name == "" {
-		name = "default"
-	}
-	if !apiKeysNameRE.MatchString(name) {
-		return apiKeys{}, fmt.Errorf("invalid name of an API key file: %q", name)
-	}
-	path := apiKeysPath(name)
 	data, err := readPrivate(path)
 	if errors.Is(err, fs.ErrNotExist) {
 		return apiKeys{}, fmt.Errorf("the CSCS API keys: %w (create keys at https://developer.cscs.ch)", err)
@@ -46,7 +39,7 @@ func loadAPIKeys(name string) (apiKeys, error) {
 	if err != nil {
 		return apiKeys{}, fmt.Errorf("the CSCS API keys: %w", err)
 	}
-	k = apiKeys{source: path}
+	k := apiKeys{source: path}
 	for _, line := range strings.Split(string(data), "\n") {
 		key, value, ok := strings.Cut(strings.TrimSpace(line), "=")
 		if !ok {
@@ -54,14 +47,14 @@ func loadAPIKeys(name string) (apiKeys, error) {
 		}
 		value = strings.Trim(strings.TrimSpace(value), `"'`)
 		switch strings.TrimSpace(strings.TrimPrefix(key, "export ")) {
-		case idVar:
+		case apiIDVar:
 			k.id = value
-		case secretVar:
+		case apiSecretVar:
 			k.secret = value
 		}
 	}
 	if k.id == "" || k.secret == "" {
-		return apiKeys{}, fmt.Errorf("the CSCS API keys: %s must set %s and %s", path, idVar, secretVar)
+		return apiKeys{}, fmt.Errorf("the CSCS API keys: %s must set %s and %s", path, apiIDVar, apiSecretVar)
 	}
 	return k, nil
 }

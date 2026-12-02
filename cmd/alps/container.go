@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
 	"regexp"
 	"strings"
 
@@ -39,10 +38,7 @@ func edfContainer(value, dir string) (*container, error) {
 		}
 		return &container{name: value}, nil
 	}
-	path := expandHome(value)
-	if !filepath.IsAbs(path) {
-		path = filepath.Join(dir, path)
-	}
+	path := files().resolve(value, dir)
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return nil, fmt.Errorf("the EDF has to be on this machine, or be the name of one that is installed on the cluster: %w", err)

@@ -1,7 +1,6 @@
 package main
 
 import (
-	"os"
 	"strings"
 	"testing"
 	"time"
@@ -24,14 +23,8 @@ sessions:
 `
 
 func TestResolveOptions(t *testing.T) {
-	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
-	if err := os.MkdirAll(configDir(), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(configPath(), []byte(testConfig), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	cfg, err := loadConfig(configPath())
+	writeConfig(t, testConfig)
+	cfg, err := loadConfig()
 	if err != nil {
 		t.Fatal(err)
 	}

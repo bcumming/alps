@@ -53,7 +53,7 @@ func TestStop(t *testing.T) {
 	if live, err := sessions(); err != nil || names(live) != "queued running unsubmitted" {
 		t.Errorf("sessions after status: %v %v", live, err)
 	}
-	if config, _ := os.ReadFile(sshConfigPath()); !strings.Contains(string(config), "Host running\n") || strings.Contains(string(config), "Host over\n") {
+	if config, _ := os.ReadFile(files().sshConfig()); !strings.Contains(string(config), "Host running\n") || strings.Contains(string(config), "Host over\n") {
 		t.Errorf("ssh configuration after status:\n%s", config)
 	}
 

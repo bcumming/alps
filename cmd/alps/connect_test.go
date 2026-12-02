@@ -201,7 +201,7 @@ func TestStartFails(t *testing.T) {
 			f.onLook = func(int) error { interrupt(); return nil }
 		}, 0, "FirecREST is away\nend it with 'alps stop test'", cancelled, kept},
 		{"record cannot be written", func(f *fakeCluster, _ func()) {
-			f.onSubmit = func(jobSpec) { os.RemoveAll(sessionDir("test")) }
+			f.onSubmit = func(jobSpec) { os.RemoveAll(files().session("test")) }
 		}, 0, "session.json", cancelled, !kept},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

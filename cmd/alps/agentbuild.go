@@ -58,9 +58,9 @@ chmod 755 "$new" && mv "$new" "$bin" || exit 1
 // with parts that an earlier session left.
 func (a *agentBuild) partPrefix() string { return "agent-" + a.sum + ".gz." }
 
-// agentBinary finds the agent build for linux/<arch> on this machine: this
-// program itself if it is one, otherwise alps-linux-<arch> beside it.
-func agentBinary(arch string) (string, error) {
+// agentBuildPath is where the agent build for linux/<arch> is on this machine:
+// this program itself if it is one, otherwise alps-linux-<arch> beside it.
+func agentBuildPath(arch string) (string, error) {
 	self, err := os.Executable()
 	if err != nil {
 		return "", err
@@ -68,7 +68,15 @@ func agentBinary(arch string) (string, error) {
 	if runtime.GOOS == "linux" && runtime.GOARCH == arch {
 		return self, nil
 	}
-	path := filepath.Join(filepath.Dir(self), "alps-linux-"+arch)
+	return filepath.Join(filepath.Dir(self), "alps-linux-"+arch), nil
+}
+
+// findAgentBuild is agentBuildPath, and fails if there is no such file.
+func findAgentBuild(arch string) (string, error) {
+	path, err := agentBuildPath(arch)
+	if err != nil {
+		return "", err
+	}
 	if _, err := os.Stat(path); err != nil {
 		return "", fmt.Errorf("the cluster needs the agent build for linux/%s, and %s does not exist; build it with 'make server', "+
 			"or give its location with --agent-binary", arch, path)
@@ -81,7 +89,7 @@ func agentBinary(arch string) (string, error) {
 func agentToInstall(ctx context.Context, r remote, arch, path string) (*agentBuild, error) {
 	if path == "" {
 		var err error
-		if path, err = agentBinary(arch); err != nil {
+		if path, err = findAgentBuild(arch); err != nil {
 			return nil, err
 		}
 	}

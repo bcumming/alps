@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -22,7 +23,7 @@ func cmdConnect(args []string) error {
 	agentFile, _ := opts.GetString("agent-binary")
 	limit, _ := opts.GetDuration("wait")
 
-	cfg, err := loadConfig(configPath())
+	cfg, err := loadConfig()
 	if err != nil {
 		return err
 	}
@@ -38,13 +39,7 @@ func cmdConnect(args []string) error {
 		return err
 	}
 
-	if keyFile == "" {
-		keyFile = expandHome(cfg.AuthKeyFile)
-	}
-	if keyFile == "" {
-		keyFile = defaultAuthKeyPath()
-	}
-	authKey, err := readAuthKey(keyFile)
+	authKey, err := readAuthKey(cmp.Or(keyFile, cfg.authKeyFile()))
 	if err != nil {
 		return authKeyError(err)
 	}

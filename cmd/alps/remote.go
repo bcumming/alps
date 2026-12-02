@@ -53,7 +53,7 @@ func checkVia(via string) error {
 }
 
 // newRemote prepares access to a cluster. It does not contact it.
-func newRemote(cfg configFile, cluster, via string) (remote, error) {
+func newRemote(cfg userConfig, cluster, via string) (remote, error) {
 	if err := checkCluster(cluster); err != nil {
 		return nil, err
 	}
@@ -64,7 +64,7 @@ func newRemote(cfg configFile, cluster, via string) (remote, error) {
 	if via == viaSSH {
 		return &sshRemote{host: cluster, arch: info.arch}, nil
 	}
-	keys, err := loadAPIKeys(cfg.APIKeys)
+	keys, err := loadAPIKeys(cfg.apiKeyFile())
 	if err != nil {
 		return nil, fmt.Errorf("%w; or use --via %s", err, viaSSH)
 	}

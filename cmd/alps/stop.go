@@ -10,7 +10,7 @@ import (
 // cancelSession ends a session on its cluster. via is how to reach the cluster,
 // or "" for the way in which the session was started.
 func cancelSession(ctx context.Context, st sessionRecord, via string) error {
-	cfg, err := loadConfig(configPath())
+	cfg, err := loadConfig()
 	if err != nil {
 		return err
 	}
@@ -31,7 +31,7 @@ func cmdStop(args []string) error {
 	name := fs.Arg(0)
 	if *localOnly {
 		// The record may be one that cannot be read.
-		if _, err := os.Stat(sessionDir(name)); checkSessionName(name) != nil || err != nil {
+		if _, err := os.Stat(files().session(name)); checkSessionName(name) != nil || err != nil {
 			_, err := findSession(name)
 			return err
 		}

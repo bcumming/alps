@@ -87,7 +87,7 @@ func TestSystemSSH(t *testing.T) {
 	wrongKey := options("test")
 	for i, a := range wrongKey {
 		if strings.HasPrefix(a, "IdentityFile=") {
-			wrongKey[i] = "IdentityFile=" + sshQuote(sessionKeyPath("other"))
+			wrongKey[i] = "IdentityFile=" + sshQuote(files().sessionKey("other"))
 		}
 	}
 	if _, err := run(sshPath, append(wrongKey, "test", "true")...); err == nil {

@@ -5,14 +5,10 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"strings"
 	"syscall"
 	"time"
 )
-
-// clientTailnetDir is where this machine's tailnet identity is stored.
-func clientTailnetDir() string { return filepath.Join(stateDir(), "tsnet") }
 
 // sshSetting is one ssh option of a session, as a keyword and its value.
 type sshSetting struct{ key, value string }
@@ -39,9 +35,9 @@ func proxyCommand(name string) (string, error) {
 func sshSettings(name, proxy string) []sshSetting {
 	return []sshSetting{
 		{"ProxyCommand", proxy},
-		{"IdentityFile", sshQuote(sessionKeyPath(name))},
+		{"IdentityFile", sshQuote(files().sessionKey(name))},
 		{"IdentitiesOnly", "yes"},
-		{"UserKnownHostsFile", sshQuote(sessionKnownHostsPath(name))},
+		{"UserKnownHostsFile", sshQuote(files().sessionKnownHosts(name))},
 		{"GlobalKnownHostsFile", "/dev/null"},
 		{"StrictHostKeyChecking", "yes"},
 		{"HostKeyAlias", name},

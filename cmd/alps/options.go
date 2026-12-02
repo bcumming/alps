@@ -28,7 +28,7 @@ type connectOptions struct {
 // resolveOptions combines the sources of the session's options. A flag given
 // on the command line wins over the named configuration, which wins over the
 // default.
-func resolveOptions(fs *flags, cfg configFile) (connectOptions, error) {
+func resolveOptions(fs *flags, cfg userConfig) (connectOptions, error) {
 	var o connectOptions
 	var preset configSession
 	if name, _ := fs.GetString("config"); name != "" {
@@ -48,7 +48,7 @@ func resolveOptions(fs *flags, cfg configFile) (connectOptions, error) {
 		return def
 	}
 	o.cluster = pick("cluster", preset.Cluster, "")
-	o.via = pick("via", cmp.Or(preset.Via, cfg.Via), defaultVia)
+	o.via = pick("via", cmp.Or(preset.Via, cfg.defaultVia()), "")
 	o.partition = pick("partition", preset.Partition, defaultPartition)
 	o.account = pick("account", preset.Account, "")
 	if err := o.resolveEnvironment(fs, preset); err != nil {
@@ -93,7 +93,7 @@ func resolveOptions(fs *flags, cfg configFile) (connectOptions, error) {
 func (o *connectOptions) resolveEnvironment(fs *flags, preset configSession) error {
 	o.uenv, o.view = preset.Uenv.Name, preset.Uenv.View
 	edf, image := preset.Container.EDF, preset.Container.Image
-	edfDir := filepath.Dir(configPath())
+	edfDir := filepath.Dir(files().config())
 	given := 0
 	for _, flag := range []string{"uenv", "edf", "image"} {
 		if fs.Changed(flag) {
@@ -146,13 +146,13 @@ func connectFlags() *flags {
 	fs.StringP("time", "t", "", "time limit, such as 10m or 3h (default "+defaultTimeLimit+")")
 	fs.StringP("partition", "p", "", "Slurm partition (default "+defaultPartition+")")
 	fs.StringP("session", "s", "", "name of the session (default: the configuration's name, or a generated name)")
-	fs.String("config", "", "take the options from this entry of "+configPath())
+	fs.String("config", "", "take the options from this entry of "+files().config())
 	fs.String("uenv", "", "uenv to start in the session")
 	fs.String("view", "", "uenv view; needs --uenv")
 	fs.String("edf", "", "run the session in the container that this EDF describes: a file on this machine (with a '/', or ending in .toml), or the name of an EDF on the cluster")
 	fs.String("image", "", "run the session in a container with this image, such as ubuntu:24.04, with $SCRATCH and $STORE mounted")
 	fs.StringP("account", "A", "", "Slurm account to charge (default: your primary project)")
-	fs.StringP("auth-key-file", "k", "", "file with the tailnet auth key for the job (default: 'auth-key-file' in the configuration, or "+defaultAuthKeyPath()+")")
+	fs.StringP("auth-key-file", "k", "", "file with the tailnet auth key for the job (default: 'auth-key-file' in the configuration, or "+files().authKey()+")")
 	fs.String("client-auth-key-file", "", "join this machine to the tailnet with this auth key instead of a browser login")
 	fs.String("agent-binary", "", "agent build to copy to the cluster (default: found beside this program)")
 	fs.DurationP("wait", "w", 0, "give up, and cancel the job, if the session has not started after this long (default: wait until it starts)")

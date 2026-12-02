@@ -1,7 +1,6 @@
 package main
 
 import (
-	"path/filepath"
 	"time"
 )
 
@@ -23,7 +22,3 @@ type tailnetReply struct {
 	Done   bool   `json:"done,omitempty"`
 	Error  string `json:"error,omitempty"`
 }
-
-func tailnetSocketPath() string { return filepath.Join(stateDir(), "tailnet.sock") }
-func tailnetLockPath() string   { return filepath.Join(stateDir(), "tailnet.lock") }
-func tailnetLogPath() string    { return filepath.Join(stateDir(), "tailnet.log") }

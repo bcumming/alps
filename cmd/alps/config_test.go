@@ -3,6 +3,7 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -28,13 +29,55 @@ func TestParseTimeLimit(t *testing.T) {
 	}
 }
 
-func TestConfigRejectsUnknownOption(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "sessions.yaml")
-	os.WriteFile(path, []byte("sessions:\n  - name: a\n    cluster: daint\n    partitoin: debug\n"), 0o600)
-	if _, err := loadConfig(path); err == nil {
-		t.Error("a misspelled option was accepted")
+// writeConfig makes a sessions.yaml in a directory of its own.
+func writeConfig(t *testing.T, content string) {
+	t.Helper()
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	if err := os.MkdirAll(filepath.Dir(files().config()), 0o700); err != nil {
+		t.Fatal(err)
 	}
-	if c, err := loadConfig(filepath.Join(t.TempDir(), "missing.yaml")); err != nil || len(c.Sessions) != 0 {
-		t.Errorf("a missing file should be an empty configuration: %v", err)
+	if err := os.WriteFile(files().config(), []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestLoadConfig(t *testing.T) {
+	t.Setenv("HOME", "/home/alice")
+
+	// Without the file, everything has its default.
+	t.Setenv("XDG_CONFIG_HOME", "/config")
+	c, err := loadConfig()
+	if err != nil || c.authKeyFile() != "/config/alps/auth-key" || c.apiKeyFile() != "/config/cscs/api-keys/default.env" || c.defaultVia() != viaF7T {
+		t.Errorf("no file: %+v, %v", c, err)
+	}
+
+	for value, want := range map[string]string{
+		"~/ts.key": "/home/alice/ts.key",
+		"/ts.key":  "/ts.key",
+		"keys/ts":  "<config>/keys/ts", // relative to the file
+	} {
+		writeConfig(t, "auth-key-file: "+value)
+		want = strings.Replace(want, "<config>", filepath.Dir(files().config()), 1)
+		if c, err := loadConfig(); err != nil || c.authKeyFile() != want {
+			t.Errorf("auth-key-file %s: %s, %v, want %s", value, c.authKeyFile(), err, want)
+		}
+	}
+	writeConfig(t, "api-keys: work\nvia: ssh\n")
+	if c, err := loadConfig(); err != nil || filepath.Base(c.apiKeyFile()) != "work.env" || c.defaultVia() != viaSSH {
+		t.Errorf("got %+v, %v", c, err)
+	}
+
+	for content, want := range map[string]string{
+		"sessions:\n  - name: a\n    partitoin: debug\n": "partitoin",
+		"sessions:\n  - cluster: daint\n":                "entry 1 has no name",
+		"sessions: [{name: a}, {name: b}, {name: a}]":    `two entries named "a"`,
+		"api-keys: ../work":                              "not the name of a key file",
+		"via: http":                                      "via: invalid way",
+		"sessions: {name: a}":                            "cannot unmarshal",
+	} {
+		writeConfig(t, content)
+		if _, err := loadConfig(); err == nil || !strings.Contains(err.Error(), want) || !strings.Contains(err.Error(), files().config()) {
+			t.Errorf("%q: got error %v, want %q", content, err, want)
+		}
 	}
 }

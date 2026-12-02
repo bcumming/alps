@@ -9,10 +9,6 @@ import (
 	"strings"
 )
 
-// sshConfigPath is the ssh configuration file that alps maintains, with one
-// Host block for each running session.
-func sshConfigPath() string { return filepath.Join(stateDir(), "ssh_config") }
-
 // hostBlock is the ssh configuration entry for a session.
 func hostBlock(name string) (string, error) {
 	proxy, err := proxyCommand(name)
@@ -39,10 +35,10 @@ func writeSSHConfig() error {
 		}
 		b.WriteString("\n" + block)
 	}
-	if err := os.MkdirAll(stateDir(), 0o700); err != nil {
+	if err := os.MkdirAll(files().state(), 0o700); err != nil {
 		return err
 	}
-	return writeFile(sshConfigPath(), []byte(b.String()), 0o600)
+	return writeFile(files().sshConfig(), []byte(b.String()), 0o600)
 }
 
 // updateSSHConfig is writeSSHConfig for the commands whose own work is done
@@ -78,14 +74,15 @@ func cmdSetupSSH(args []string) error {
 	if err := writeSSHConfig(); err != nil {
 		return err
 	}
-	changed, err := addInclude(filepath.Join(homeDir(), ".ssh", "config"), sshConfigPath())
+	own, ours := files().userSSHConfig(), files().sshConfig()
+	changed, err := addInclude(own, ours)
 	if err != nil {
 		return err
 	}
 	if changed {
-		fmt.Printf("added an Include line for %s to ~/.ssh/config\n", sshConfigPath())
+		fmt.Printf("added an Include line for %s to %s\n", ours, own)
 	} else {
-		fmt.Println("~/.ssh/config already includes " + sshConfigPath())
+		fmt.Printf("%s already includes %s\n", own, ours)
 	}
 	return nil
 }

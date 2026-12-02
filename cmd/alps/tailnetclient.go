@@ -20,7 +20,7 @@ type tailnetClient struct {
 }
 
 func newTailnetClient() *tailnetClient {
-	return &tailnetClient{socket: tailnetSocketPath(), start: startTailnet}
+	return &tailnetClient{socket: files().tailnetSocket(), start: startTailnet}
 }
 
 // startTailnet starts the process in the background. If one is running, the new
@@ -75,7 +75,7 @@ func (c *tailnetClient) call(ctx context.Context, req tailnetRequest) (*tailnetC
 			started = time.Now()
 		}
 		if time.Since(begin) > startTimeout {
-			return nil, tailnetReply{}, fmt.Errorf("'alps tailnet' does not answer (%w); its log is in %s", err, tailnetLogPath())
+			return nil, tailnetReply{}, fmt.Errorf("'alps tailnet' does not answer (%w); its log is in %s", err, files().tailnetLog())
 		}
 		select {
 		case <-ctx.Done():
@@ -103,7 +103,7 @@ func (c *tailnetConn) exchange(ctx context.Context, req tailnetRequest) (tailnet
 		case ctx.Err() != nil:
 			return tailnetReply{}, ctx.Err()
 		case answered:
-			return tailnetReply{}, fmt.Errorf("'alps tailnet' stopped; its log is in %s", tailnetLogPath())
+			return tailnetReply{}, fmt.Errorf("'alps tailnet' stopped; its log is in %s", files().tailnetLog())
 		}
 		return tailnetReply{}, errNoAnswer
 	}
@@ -164,7 +164,7 @@ func (c *tailnetClient) dial(ctx context.Context, name string, wait time.Duratio
 }
 
 func stopTailnet() error {
-	conn, err := net.Dial("unix", tailnetSocketPath())
+	conn, err := net.Dial("unix", files().tailnetSocket())
 	if err != nil {
 		fmt.Println("'alps tailnet' is not running")
 		return nil

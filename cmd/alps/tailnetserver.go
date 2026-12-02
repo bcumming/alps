@@ -276,7 +276,7 @@ run it yourself with --verbose to look for a problem.
 `, tailnetIdle))
 	verbose := fs.BoolP("verbose", "v", false, "print the tailnet backend's log")
 	stop := fs.Bool("stop", false, "stop the running process; this closes all connections to sessions")
-	background := fs.Bool("background", false, "write to "+tailnetLogPath()+" (used by alps itself)")
+	background := fs.Bool("background", false, "write to "+files().tailnetLog()+" (used by alps itself)")
 	if err := fs.parse(args); err != nil {
 		return err
 	}
@@ -284,12 +284,12 @@ run it yourself with --verbose to look for a problem.
 		return stopTailnet()
 	}
 
-	if err := os.MkdirAll(stateDir(), 0o700); err != nil {
+	if err := os.MkdirAll(files().state(), 0o700); err != nil {
 		return err
 	}
 	// The lock is held until the process ends, and so until the tailnet node
 	// is closed.
-	lock, err := os.OpenFile(tailnetLockPath(), os.O_CREATE|os.O_RDWR, 0o600)
+	lock, err := os.OpenFile(files().tailnetLock(), os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {
 		return err
 	}
@@ -298,7 +298,7 @@ run it yourself with --verbose to look for a problem.
 		return errors.New("'alps tailnet' is running already; end it with 'alps tailnet --stop'")
 	}
 	if *background {
-		f, err := os.OpenFile(tailnetLogPath(), os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
+		f, err := os.OpenFile(files().tailnetLog(), os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
 		if err != nil {
 			return err
 		}
@@ -318,7 +318,7 @@ func serveTailnet(verbose bool) error {
 	defer stop()
 	// With the lock held, a socket that exists was left by a process that was
 	// killed.
-	path := tailnetSocketPath()
+	path := files().tailnetSocket()
 	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
@@ -337,7 +337,7 @@ func serveTailnet(verbose bool) error {
 			machine, _ := os.Hostname()
 			ts, err := joinTailnet(ctx, tailnetOptions{
 				hostname: "alps-client-" + machine,
-				dir:      clientTailnetDir(),
+				dir:      files().tailnetLogin(),
 				authKey:  authKey,
 				verbose:  verbose,
 				login:    login,

@@ -59,26 +59,18 @@ func checkSessionName(name string) error {
 	return nil
 }
 
-func sessionsDir() string               { return filepath.Join(stateDir(), "sessions") }
-func sessionDir(name string) string     { return filepath.Join(sessionsDir(), name) }
-func sessionKeyPath(name string) string { return filepath.Join(sessionDir(name), "key") }
-func sessionKnownHostsPath(name string) string {
-	return filepath.Join(sessionDir(name), "known_hosts")
-}
-func sessionRecordPath(name string) string { return filepath.Join(sessionDir(name), "session.json") }
-
 // createSession records a new session, with this machine's side of its keys.
 // It is an error if there is a session with the name.
 func createSession(r sessionRecord, keys sessionKeys) error {
 	if err := checkSessionName(r.Name); err != nil {
 		return err
 	}
-	if err := os.MkdirAll(sessionsDir(), 0o700); err != nil {
+	if err := os.MkdirAll(files().sessions(), 0o700); err != nil {
 		return err
 	}
 	// Make the directory under another name: it appears complete, and only if
 	// the name is not taken.
-	tmp, err := os.MkdirTemp(sessionsDir(), ".new-")
+	tmp, err := os.MkdirTemp(files().sessions(), ".new-")
 	if err != nil {
 		return err
 	}
@@ -88,15 +80,15 @@ func createSession(r sessionRecord, keys sessionKeys) error {
 		return err
 	}
 	for path, content := range map[string][]byte{
-		sessionKeyPath(r.Name):        []byte(keys.clientPrivate),
-		sessionKnownHostsPath(r.Name): []byte(r.Name + " " + strings.TrimSpace(keys.hostPublic) + "\n"),
-		sessionRecordPath(r.Name):     record,
+		files().sessionKey(r.Name):        []byte(keys.clientPrivate),
+		files().sessionKnownHosts(r.Name): []byte(r.Name + " " + strings.TrimSpace(keys.hostPublic) + "\n"),
+		files().sessionRecord(r.Name):     record,
 	} {
 		if err := os.WriteFile(filepath.Join(tmp, filepath.Base(path)), content, 0o600); err != nil {
 			return err
 		}
 	}
-	if err := os.Rename(tmp, sessionDir(r.Name)); errors.Is(err, fs.ErrExist) {
+	if err := os.Rename(tmp, files().session(r.Name)); errors.Is(err, fs.ErrExist) {
 		return fmt.Errorf("there is a session named %q already", r.Name)
 	} else if err != nil {
 		return err
@@ -110,7 +102,7 @@ func updateSession(r sessionRecord) error {
 	if err != nil {
 		return err
 	}
-	return writeFile(sessionRecordPath(r.Name), data, 0o600)
+	return writeFile(files().sessionRecord(r.Name), data, 0o600)
 }
 
 func encodeRecord(r sessionRecord) ([]byte, error) {
@@ -118,7 +110,7 @@ func encodeRecord(r sessionRecord) ([]byte, error) {
 	return append(data, '\n'), err
 }
 
-func removeSession(name string) error { return os.RemoveAll(sessionDir(name)) }
+func removeSession(name string) error { return os.RemoveAll(files().session(name)) }
 
 // loadSession reads the record of a session, whether or not it has expired. It
 // is fs.ErrNotExist if there is no such session.
@@ -127,10 +119,10 @@ func loadSession(name string) (sessionRecord, error) {
 	if err := checkSessionName(name); err != nil {
 		return r, err
 	}
-	if _, err := os.Stat(sessionDir(name)); err != nil {
+	if _, err := os.Stat(files().session(name)); err != nil {
 		return r, err
 	}
-	if err := readPrivateJSON(sessionRecordPath(name), &r); err != nil {
+	if err := readPrivateJSON(files().sessionRecord(name), &r); err != nil {
 		// Not %w: the session exists, so this must not look like ErrNotExist.
 		return r, fmt.Errorf("the record of session %s cannot be read: %v ('alps stop --local %s' removes it, without ending the job)", name, err, name)
 	}
@@ -141,7 +133,7 @@ func loadSession(name string) (sessionRecord, error) {
 // by name. The error is about records that cannot be read, or the directory;
 // the sessions are valid in spite of it.
 func sessions() ([]sessionRecord, error) {
-	entries, err := os.ReadDir(sessionsDir())
+	entries, err := os.ReadDir(files().sessions())
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil
 	}
@@ -170,7 +162,7 @@ func sessions() ([]sessionRecord, error) {
 // removeExpired removes the records of the sessions that have reached their
 // time limit.
 func removeExpired() {
-	entries, _ := os.ReadDir(sessionsDir())
+	entries, _ := os.ReadDir(files().sessions())
 	for _, e := range entries {
 		if r, err := loadSession(e.Name()); err == nil && r.expired() {
 			removeSession(e.Name()) // if it fails, it is not listed anyway

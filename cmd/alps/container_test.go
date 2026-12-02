@@ -93,8 +93,8 @@ func TestEDFContainer(t *testing.T) {
 
 func TestResolveContainer(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
-	os.MkdirAll(configDir(), 0o700)
-	os.WriteFile(configPath(), []byte(`
+	os.MkdirAll(filepath.Dir(files().config()), 0o700)
+	os.WriteFile(files().config(), []byte(`
 sessions:
     - name: uenv
       cluster: daint
@@ -114,8 +114,8 @@ sessions:
       container: {edf: x}
 `), 0o600)
 	own := `image = "own"`
-	os.WriteFile(filepath.Join(configDir(), "own.toml"), []byte(own), 0o600)
-	cfg, err := loadConfig(configPath())
+	os.WriteFile(filepath.Join(filepath.Dir(files().config()), "own.toml"), []byte(own), 0o600)
+	cfg, err := loadConfig()
 	if err != nil {
 		t.Fatal(err)
 	}

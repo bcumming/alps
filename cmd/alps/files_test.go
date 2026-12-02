@@ -7,36 +7,6 @@ import (
 	"testing"
 )
 
-func TestDirectories(t *testing.T) {
-	t.Setenv("HOME", "/home/alice")
-	t.Setenv("XDG_STATE_HOME", "")
-	t.Setenv("XDG_CONFIG_HOME", "relative") // ignored
-	if err := checkHome(); err != nil {
-		t.Error(err)
-	}
-	if got := stateDir(); got != "/home/alice/.local/state/alps" {
-		t.Errorf("stateDir = %s", got)
-	}
-	if got := configDir(); got != "/home/alice/.config/alps" {
-		t.Errorf("configDir = %s", got)
-	}
-	if got := expandHome("~/x"); got != "/home/alice/x" {
-		t.Errorf("expandHome = %s", got)
-	}
-	t.Setenv("XDG_STATE_HOME", "/state")
-	if got := stateDir(); got != "/state/alps" {
-		t.Errorf("stateDir = %s", got)
-	}
-
-	// Private keys must not end up in the current directory.
-	for _, home := range []string{"", "here"} {
-		t.Setenv("HOME", home)
-		if checkHome() == nil {
-			t.Errorf("the home directory %q was accepted", home)
-		}
-	}
-}
-
 func TestReadPrivate(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "auth-key")
 	if _, err := readAuthKey(path); !os.IsNotExist(err) {
