@@ -13,7 +13,7 @@ It needs a Tailscale auth key, and CSCS API keys unless you use ssh: see [Set up
 [](){#ref-config-locations}
 ## Where the files are
 
-`alps config` prints the places of these files and of everything else that `alps` keeps, and says what is missing or wrong:
+`alps config` prints the places of these files and of everything else that `alps` keeps on your machine, and says what is missing or wrong:
 
 ```console
 $ alps config
@@ -30,6 +30,29 @@ state:
 
 It does not print the content of any file.
 [Files][ref-usage-files] describes the others.
+
+`alps config --json` is for scripts:
+
+```console
+$ alps config --json
+{
+  "files": {
+    "auth_key": {
+      "path": "/home/alice/.config/alps/auth-key",
+      "exists": true,
+      "note": null
+    },
+    ...
+  }
+}
+$ alps config --json | jq -r .files.auth_key.path
+/home/alice/.config/alps/auth-key
+```
+
+The names under `files` are `config`, `auth_key`, `api_keys`, `user_ssh_config`, `tailnet_login`, `sessions`, `ssh_config`, `tailnet_log`, `tailnet_socket`, `tailnet_lock`, `agent_arm64` and `agent_amd64`.
+`path` is `null` if there is no file, such as for API keys from the environment, or if a mistake in the configuration file makes it impossible to know.
+`note` is text for people: what is missing or wrong.
+Later versions can add names and fields.
 
 [](){#ref-config-sessions}
 ## sessions.yaml

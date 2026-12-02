@@ -2,7 +2,6 @@ package main
 
 import (
 	"cmp"
-	"encoding/json"
 	"fmt"
 	"os"
 	"strings"
@@ -78,6 +77,5 @@ func statusJSON(live []sessionRecord, now time.Time) ([]byte, error) {
 		}
 		list = append(list, s)
 	}
-	data, err := json.MarshalIndent(map[string]any{"sessions": list}, "", "  ")
-	return append(data, '\n'), err
+	return encodeJSON(map[string]any{"sessions": list})
 }

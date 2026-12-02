@@ -2,7 +2,6 @@ package main
 
 import (
 	"cmp"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -75,7 +74,7 @@ func createSession(r sessionRecord, keys sessionKeys) error {
 		return err
 	}
 	defer os.RemoveAll(tmp) // if it was not renamed
-	record, err := encodeRecord(r)
+	record, err := encodeJSON(r)
 	if err != nil {
 		return err
 	}
@@ -98,16 +97,11 @@ func createSession(r sessionRecord, keys sessionKeys) error {
 
 // updateSession replaces the record of a session.
 func updateSession(r sessionRecord) error {
-	data, err := encodeRecord(r)
+	data, err := encodeJSON(r)
 	if err != nil {
 		return err
 	}
 	return writeFile(files().sessionRecord(r.Name), data, 0o600)
-}
-
-func encodeRecord(r sessionRecord) ([]byte, error) {
-	data, err := json.MarshalIndent(r, "", "  ")
-	return append(data, '\n'), err
 }
 
 func removeSession(name string) error { return os.RemoveAll(files().session(name)) }

@@ -11,24 +11,38 @@ import (
 )
 
 func cmdConfig(args []string) error {
-	fs := newFlags("config", `usage: alps config
+	fs := newFlags("config", `usage: alps config [flags]
 
-prints where alps has its files: the configuration, the keys and what it keeps
-from one run to the next. it does not print their content.
+prints where alps has its files on this machine: the configuration, the keys and
+what it keeps from one run to the next. it does not print their content.
 `)
+	asJSON := fs.Bool("json", false, "print the places as JSON")
 	if err := fs.parse(args); err != nil {
 		return err
 	}
-	cfg, err := loadConfig()
-	fmt.Print(formatPlaces(places(cfg, err)))
-	return err
+	cfg, cfgErr := loadConfig()
+	groups := places(cfg, cfgErr)
+	if *asJSON {
+		data, err := placesJSON(groups)
+		if err != nil {
+			return err
+		}
+		if _, err := os.Stdout.Write(data); err != nil {
+			return err
+		}
+	} else {
+		fmt.Print(formatPlaces(groups))
+	}
+	return cfgErr
 }
 
 // place is a file or directory that alps uses.
 type place struct {
-	what string
-	path string
-	note string // "" if there is nothing to say
+	key    string // in the output of --json; scripts depend on it
+	what   string
+	path   string // "" if there is none, or it is not known
+	exists bool
+	note   string // what is missing or wrong, or ""
 }
 
 type placeGroup struct {
@@ -36,80 +50,103 @@ type placeGroup struct {
 	places []place
 }
 
-// places lists the files of alps, with the functions that the other commands
-// use to find them. cfgErr is the error of loadConfig, or nil.
+// newPlace returns a file or directory. meaning is what it means if it does not
+// exist.
+func newPlace(key, what, path, meaning string) place {
+	p := place{key: key, what: what, path: path}
+	_, err := os.Stat(path)
+	p.exists = err == nil
+	if errors.Is(err, fs.ErrNotExist) {
+		p.note = "does not exist: " + meaning
+	} else if err != nil {
+		p.note = err.Error()
+	}
+	return p
+}
+
+// newSecret is newPlace for a file with secrets, which must also be private. It
+// does not read the file.
+func newSecret(key, what, path, meaning string) place {
+	p := newPlace(key, what, path, meaning)
+	if p.exists {
+		if err := checkPrivate(path); err != nil {
+			p.note = err.Error()
+		}
+	}
+	return p
+}
+
+// places lists the files of alps on this machine, with the functions that the
+// other commands use to find them. cfgErr is the error of loadConfig, or nil.
 func places(cfg userConfig, cfgErr error) []placeGroup {
 	l := files()
 
-	config := place{"configuration file", cfg.path, missing(cfg.path, "optional")}
-	authKey := place{"Tailscale auth key", cfg.authKeyFile(), secret(cfg.authKeyFile(), "needed for 'alps connect'")}
-	apiKeys := place{"CSCS API keys", cfg.apiKeyFile(), secret(cfg.apiKeyFile(), "needed with --via="+viaF7T)}
+	config := newPlace("config", "configuration file", cfg.path, "optional")
+	authKey := newSecret("auth_key", "Tailscale auth key", cfg.authKeyFile(), "needed for 'alps connect'")
+	apiKeys := newSecret("api_keys", "CSCS API keys", cfg.apiKeyFile(), "needed with --via="+viaF7T)
 	if cfgErr != nil {
-		config.note = "cannot be used: see below"
-		authKey = place{what: authKey.what, note: "not known: it can be set in the file above"}
-		apiKeys = place{what: apiKeys.what, note: authKey.note}
+		const unknown = "not known: it can be set in the configuration file"
+		config.note = "cannot be used: see the error" // which cmdConfig returns
+		authKey = place{key: authKey.key, what: authKey.what, note: unknown}
+		apiKeys = place{key: apiKeys.key, what: apiKeys.what, note: unknown}
 	}
 	if _, ok := apiKeysInEnvironment(); ok {
-		apiKeys.path, apiKeys.note = "$"+apiIDVar+" and $"+apiSecretVar, "used instead of a key file"
+		apiKeys = place{key: apiKeys.key, what: apiKeys.what, note: "from $" + apiIDVar + " and $" + apiSecretVar + ", and not a file"}
 	}
-	ssh := place{what: "your ssh configuration", path: l.userSSHConfig()}
+	ssh := newPlace("user_ssh_config", "your ssh configuration", l.userSSHConfig(), "")
 	if included, err := includesFile(l.userSSHConfig(), l.sshConfig()); err != nil || !included {
 		ssh.note = "does not include the sessions: see 'alps setup-ssh'"
 	}
 
 	agents := placeGroup{title: "agent builds, to copy to the clusters"}
-	remote := placeGroup{title: "on the clusters"}
 	byArch := map[string][]string{}
 	for _, name := range slices.Sorted(maps.Keys(clusters)) {
-		arch := clusters[name].arch
-		byArch[arch] = append(byArch[arch], name)
+		byArch[clusters[name].arch] = append(byArch[clusters[name].arch], name)
 	}
 	for _, arch := range slices.Sorted(maps.Keys(byArch)) {
-		names := strings.Join(byArch[arch], ", ")
-		path, err := agentBuildPath(arch)
-		if err != nil {
-			path = err.Error()
+		key, what := "agent_"+arch, "for "+strings.Join(byArch[arch], ", ")
+		if path, err := agentBuildPath(arch); err != nil {
+			agents.places = append(agents.places, place{key: key, what: what, note: err.Error()})
+		} else {
+			agents.places = append(agents.places, newPlace(key, what, path, "build it with 'make server'"))
 		}
-		agents.places = append(agents.places, place{names, path, missing(path, "build it with 'make server'")})
-		remote.places = append(remote.places, place{"agent on " + names, agentPath("~", arch), ""})
 	}
-	remote.places = append(remote.places, place{"sessions", remoteSessionDir("~", "<session>"), ""})
 
 	return []placeGroup{
 		{"configuration", []place{config, authKey, apiKeys, ssh}},
 		{"state", []place{
-			{"tailnet login of this machine", l.tailnetLogin(), missing(l.tailnetLogin(), "made by the first 'alps connect'")},
-			{"sessions and their keys", l.sessions(), missing(l.sessions(), "no sessions yet")},
-			{"ssh configuration of sessions", l.sshConfig(), missing(l.sshConfig(), "no sessions yet")},
-			{"log of 'alps tailnet'", l.tailnetLog(), missing(l.tailnetLog(), "not started yet")},
-			{"socket of 'alps tailnet'", l.tailnetSocket(), missing(l.tailnetSocket(), "not running")},
-			{"lock of 'alps tailnet'", l.tailnetLock(), missing(l.tailnetLock(), "not started yet")},
+			newPlace("tailnet_login", "tailnet login of this machine", l.tailnetLogin(), "made by the first 'alps connect'"),
+			newPlace("sessions", "sessions and their keys", l.sessions(), "no sessions yet"),
+			newPlace("ssh_config", "ssh configuration of sessions", l.sshConfig(), "no sessions yet"),
+			newPlace("tailnet_log", "log of 'alps tailnet'", l.tailnetLog(), "not started yet"),
+			newPlace("tailnet_socket", "socket of 'alps tailnet'", l.tailnetSocket(), "not running"),
+			newPlace("tailnet_lock", "lock of 'alps tailnet'", l.tailnetLock(), "not started yet"),
 		}},
 		agents,
-		remote,
 	}
 }
 
-// missing returns a note if a file does not exist, with what that means.
-func missing(path, meaning string) string {
-	if _, err := os.Stat(path); errors.Is(err, fs.ErrNotExist) {
-		return "does not exist: " + meaning
-	} else if err != nil {
-		return err.Error()
+// placesJSON is the output of --json. Scripts depend on it: add places and
+// fields, but do not change or remove them.
+func placesJSON(groups []placeGroup) ([]byte, error) {
+	type entry struct {
+		Path   *string `json:"path"` // null if there is none, or it is not known
+		Exists bool    `json:"exists"`
+		Note   *string `json:"note"` // for people; null if there is nothing to say
 	}
-	return ""
-}
-
-// secret is missing for a file with secrets, which must also be private. It
-// does not read the file.
-func secret(path, meaning string) string {
-	if note := missing(path, meaning); note != "" {
-		return note
+	orNull := func(s string) *string {
+		if s == "" {
+			return nil
+		}
+		return &s
 	}
-	if err := checkPrivate(path); err != nil {
-		return err.Error()
+	all := map[string]entry{}
+	for _, g := range groups {
+		for _, p := range g.places {
+			all[p.key] = entry{orNull(p.path), p.exists, orNull(p.note)}
+		}
 	}
-	return ""
+	return encodeJSON(map[string]any{"files": all})
 }
 
 func formatPlaces(groups []placeGroup) string {

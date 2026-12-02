@@ -1,6 +1,8 @@
 package main
 
 import (
+	"encoding/json"
+	"maps"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -61,12 +63,11 @@ func TestPlaces(t *testing.T) {
 	expect(out, "CSCS API keys", files().apiKeys("work"))
 	expect(out, "your ssh configuration", files().userSSHConfig())
 	expect(out, "sessions and their keys", files().sessions()+"  (does not exist: no sessions yet)")
-	expect(out, "agent on eiger", "~/.local/share/alps/alps-x86_64")
 
 	t.Setenv("CSCS_CLIENT_ID", "env-id")
 	t.Setenv("CSCS_CLIENT_SECRET", "env-secret")
 	out = show()
-	expect(out, "CSCS API keys", "$CSCS_CLIENT_ID and $CSCS_CLIENT_SECRET  (used instead of a key file)")
+	expect(out, "CSCS API keys", "(from $CSCS_CLIENT_ID and $CSCS_CLIENT_SECRET, and not a file)")
 	if strings.Contains(out, "secret") {
 		t.Errorf("a secret is shown:\n%s", out)
 	}
@@ -74,9 +75,45 @@ func TestPlaces(t *testing.T) {
 	// A file that cannot be used does not hide where everything is.
 	writeConfig(t, "auth-key-fil: x\n")
 	out = show()
-	expect(out, "configuration file", files().config()+"  (cannot be used: see below)")
-	expect(out, "Tailscale auth key", "(not known: it can be set in the file above)")
+	expect(out, "configuration file", files().config()+"  (cannot be used: see the error)")
+	expect(out, "Tailscale auth key", "(not known: it can be set in the configuration file)")
 	expect(out, "log of 'alps tailnet'", files().tailnetLog()+"  (does not exist: not started yet)")
+}
+
+// TestPlacesJSON checks the keys and the form of the output: scripts depend on it.
+func TestPlacesJSON(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("XDG_STATE_HOME", "")
+	t.Setenv("CSCS_CLIENT_ID", "id")
+	t.Setenv("CSCS_CLIENT_SECRET", "secret")
+	writeConfig(t, "")
+	cfg, err := loadConfig()
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := placesJSON(places(cfg, nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out struct {
+		Files map[string]map[string]any `json:"files"`
+	}
+	if err := json.Unmarshal(data, &out); err != nil {
+		t.Fatal(err)
+	}
+	got := strings.Join(slices.Sorted(maps.Keys(out.Files)), " ")
+	if want := "agent_amd64 agent_arm64 api_keys auth_key config sessions ssh_config tailnet_lock tailnet_log tailnet_login tailnet_socket user_ssh_config"; got != want {
+		t.Errorf("keys: %s, want %s", got, want)
+	}
+	for key, want := range map[string]map[string]any{
+		"config":   {"path": files().config(), "exists": true, "note": nil},
+		"auth_key": {"path": files().authKey(), "exists": false, "note": "does not exist: needed for 'alps connect'"},
+		"api_keys": {"path": nil, "exists": false, "note": "from $CSCS_CLIENT_ID and $CSCS_CLIENT_SECRET, and not a file"},
+	} {
+		if !reflect.DeepEqual(out.Files[key], want) {
+			t.Errorf("%s: %v, want %v", key, out.Files[key], want)
+		}
+	}
 }
 
 // The documentation of the configuration.
