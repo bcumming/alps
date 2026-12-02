@@ -203,6 +203,8 @@ $ alps stop test
 session test stopped
 ```
 
+`alps status --json` prints the same for scripts.
+
 `alps stop` cancels the job and removes the session's files from the cluster
 and from your machine. A session that reaches its time limit is removed from
 the list by itself. If a job ended early and the cluster cannot be reached,

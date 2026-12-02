@@ -1,12 +1,18 @@
 package main
 
 import (
+	"cmp"
+	"encoding/json"
 	"fmt"
+	"os"
 	"strings"
+	"time"
 )
 
 func cmdStatus(args []string) error {
-	if err := newFlags("status", "usage: alps status\n\nlists the running sessions.\n").parse(args); err != nil {
+	fs := newFlags("status", "usage: alps status [flags]\n\nlists the running sessions.\n")
+	asJSON := fs.Bool("json", false, "print the sessions as JSON")
+	if err := fs.parse(args); err != nil {
 		return err
 	}
 	removeExpired()
@@ -15,9 +21,21 @@ func cmdStatus(args []string) error {
 		progress("%v", err) // the others can still be listed
 	}
 	updateSSHConfig()
+	if *asJSON {
+		data, err := statusJSON(live, time.Now())
+		if err != nil {
+			return err
+		}
+		_, err = os.Stdout.Write(data)
+		return err
+	}
+	fmt.Print(statusTable(live))
+	return nil
+}
+
+func statusTable(live []sessionRecord) string {
 	if len(live) == 0 {
-		fmt.Println("no sessions are running")
-		return nil
+		return "no sessions are running\n"
 	}
 	width := len("session")
 	for _, st := range live {
@@ -30,10 +48,36 @@ func cmdStatus(args []string) error {
 		rows[i] = fmt.Sprintf("%-*s  %-14s  %s", width, st.Name, st.remaining(), st.Cluster)
 		lineWidth = max(lineWidth, len(rows[i]))
 	}
-	fmt.Println(header)
-	fmt.Println(strings.Repeat("-", lineWidth))
-	for _, row := range rows {
-		fmt.Println(row)
+	return header + "\n" + strings.Repeat("-", lineWidth) + "\n" + strings.Join(rows, "\n") + "\n"
+}
+
+// sessionStatus is a session in the output of 'alps status --json'. Scripts
+// depend on it: add fields, but do not change or remove them. A field is always
+// there, and null if it is not known.
+type sessionStatus struct {
+	Name             string     `json:"name"`
+	State            string     `json:"state"` // starting or running
+	Cluster          string     `json:"cluster"`
+	JobID            *string    `json:"job_id"`
+	Via              string     `json:"via"`
+	Ends             *time.Time `json:"ends"`
+	RemainingSeconds *int       `json:"remaining_seconds"`
+}
+
+func statusJSON(live []sessionRecord, now time.Time) ([]byte, error) {
+	list := make([]sessionStatus, 0, len(live)) // not nil, which would be null
+	for _, r := range live {
+		s := sessionStatus{Name: r.Name, State: "starting", Cluster: r.Cluster, Via: cmp.Or(r.Via, defaultVia)}
+		if r.JobID != "" {
+			s.JobID = &r.JobID
+		}
+		if !r.Ends.IsZero() {
+			ends := r.Ends.UTC().Truncate(time.Second)
+			remaining := max(0, int(ends.Sub(now).Seconds()))
+			s.State, s.Ends, s.RemainingSeconds = "running", &ends, &remaining
+		}
+		list = append(list, s)
 	}
-	return nil
+	data, err := json.MarshalIndent(map[string]any{"sessions": list}, "", "  ")
+	return append(data, '\n'), err
 }

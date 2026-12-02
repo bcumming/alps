@@ -239,6 +239,32 @@ session test stopped
 This also works for a session that is `not started`, because its job is still in the queue.
 A session that reaches its time limit leaves the list by itself.
 
+`alps status --json` is for scripts:
+
+```console
+$ alps status --json
+{
+  "sessions": [
+    {
+      "name": "test",
+      "state": "running",
+      "cluster": "daint",
+      "job_id": "5514809",
+      "via": "f7t",
+      "ends": "2026-12-02T18:37:11Z",
+      "remaining_seconds": 874
+    }
+  ]
+}
+$ alps status --json | jq -r '.sessions[] | select(.state == "running") | .name'
+test
+```
+
+`state` is `starting` until the session can be used, and then `running`.
+While it is `starting`, `ends` and `remaining_seconds` are `null`, and so is `job_id` until the job is submitted.
+Later versions can add fields.
+Like the table, this is what your machine knows: a job that ended early is `running` until its time limit.
+
 If the job ended early and the cluster cannot be reached, `alps stop --local <session>` removes only the record on your machine.
 
 [](){#ref-usage-files}
