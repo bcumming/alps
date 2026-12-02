@@ -36,3 +36,15 @@ The rest of this section:
 * [The agent][ref-design-agent]: the ssh server in the job.
 * [How ssh reaches a session][ref-design-proxy]: the ssh options, the proxy and the tailnet.
 * [Security][ref-design-security]: keys and secrets.
+
+[](){#ref-design-optimizations}
+## Optimizations
+
+**Stripped programs.**
+The makefile builds with `-ldflags="-s -w"`, which leaves out the symbol table and debug info.
+This makes each program about a third smaller: the macOS arm64 client goes from 32.6 MB to 21.6 MB.
+The agent is also quicker to copy to a cluster.
+Most of what remains is the Tailscale node built into the program.
+
+Stack traces from a panic are not affected, but a debugger such as `delve` needs the debug info.
+To build with it, run `make ldflags=`.
