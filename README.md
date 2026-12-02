@@ -15,8 +15,8 @@ $ alps ssh test
 on the compute node. The agent and your machine both join your private
 [Tailscale](https://tailscale.com) network (a *tailnet*) and talk to each
 other there. The job is submitted through
-[FirecREST](https://docs.cscs.ch/access/firecrest/), the HTTP API of CSCS, so you
-do not need ssh access to the cluster. A session survives a closed laptop or a
+[FirecREST](https://docs.cscs.ch/access/firecrest/), the HTTP API of CSCS, or with
+ssh. A session survives a closed laptop or a
 change of network, and lasts until the job's time limit.
 
 Status: tested end to end on Daint only.
@@ -49,7 +49,9 @@ Put `alps` in your `PATH`, or run it as `./bin/alps`.
 You need the `ssh` program on your machine, and a Tailscale account. Tailscale
 itself does not have to be installed, on your machine or on the cluster.
 
-1. **CSCS API keys.** Create an application in the
+1. **Access to the cluster.** Either `ssh <cluster>` works, and you use
+   `--via=ssh` (or set `via: ssh` in the configuration file), or you create API
+   keys for FirecREST, the default way. For the keys, create an application in the
    [CSCS Developer Portal](https://developer.cscs.ch), subscribe it to FirecREST
    version 2 of the platforms you use (HPC: daint, eiger; ML: clariden; C&W:
    santis), and generate its keys. Save them in a file only you can read:
@@ -96,6 +98,7 @@ Ctrl-C while it waits cancels the job.
 | Option | Meaning | Default |
 |---|---|---|
 | `--cluster`, `-c` | `daint`, `eiger`, `clariden` or `santis` | required |
+| `--via` | how to submit the job: `f7t` (FirecREST) or `ssh` | `f7t` |
 | `--time`, `-t` | time limit: `10m`, `3h`, `1h30m`, `2d` | `30m` |
 | `--partition`, `-p` | Slurm partition | `normal` |
 | `--account`, `-A` | Slurm account to charge | your primary project |
@@ -133,7 +136,7 @@ alps ssh daint-debug
 ```
 
 An option on the command line wins over the value in the file. The file can
-also set `auth-key-file:` and `api-keys:` (the name of the API key file, if it is
+also set `via:`, `auth-key-file:` and `api-keys:` (the name of the API key file, if it is
 not `default`) at the top level.
 
 ### Use a session
@@ -215,13 +218,15 @@ On the cluster:
 | `~/.local/state/alps/sessions/<session>/` | the job's output, and `agent.json` until the agent reads and deletes it |
 
 `agent.json` holds the auth key and the session's keys. It is readable only by
-you, is uploaded through FirecREST and is never part of the job script.
+you, is sent through FirecREST or ssh and is never part of the job script.
 
 ## Troubleshooting
 
 - **`connect` reports that the job ended before its agent joined the
   tailnet.** The message includes the end of the job's output. An expired auth
   key is a likely cause.
+- **`connect` reports that FirecREST is unhealthy.** It waits about 3 minutes for
+  that to pass. If it takes longer, use `--via=ssh`.
 - **`connect` reports that the application is not subscribed.** Each platform
   has its own FirecREST: subscribe your application to the one for the cluster
   in the [Developer Portal](https://developer.cscs.ch).

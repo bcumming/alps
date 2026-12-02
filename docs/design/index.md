@@ -19,14 +19,16 @@ flowchart LR
         end
     end
     connect -- "HTTPS" --> f7t[FirecREST]
+    connect -- "or ssh" --> login[login node]
     f7t -- "files, jobs" --> slurm
+    login -- "files, jobs" --> slurm
     slurm -. starts .-> job
     shared == "ssh over the tailnet" ==> agent
 ```
 
 There are two paths to the cluster:
 
-* **Control**: [FirecREST](https://docs.cscs.ch/access/firecrest/), the HTTP API of CSCS, used only to install the agent and to submit, query and cancel the job.
+* **Control**: [FirecREST](https://docs.cscs.ch/access/firecrest/), the HTTP API of CSCS, or [ssh to the login node][ref-design-via], used only to install the agent and to submit, query and cancel the job.
 * **Data**: ssh from your machine straight to the agent on the compute node, over the tailnet.
 
 The data path does not pass through FirecREST or a login node.

@@ -36,6 +36,7 @@ The session keeps running until the job's time limit.
 | Option | Meaning | Default |
 |---|---|---|
 | `--cluster`, `-c` | `daint`, `eiger`, `clariden` or `santis` | required |
+| `--via` | [how to reach the cluster][ref-usage-via]: `f7t` or `ssh` | `f7t` |
 | `--time`, `-t` | time limit: `10m`, `3h`, `1h30m`, `2d` | `30m` |
 | `--partition`, `-p` | Slurm partition | `normal` |
 | `--account`, `-A` | Slurm account to charge | your primary project |
@@ -51,6 +52,23 @@ The session keeps running until the job's time limit.
 Without `--session`, the name is that of the configuration, or a generated one such as `daint-3f9a`.
 A name is made of lower-case letters, digits and `-`, at most 63 characters.
 It cannot be the name of a running session, or of the cluster.
+
+[](){#ref-usage-via}
+### FirecREST or ssh
+
+`alps connect` submits the job in one of two ways:
+
+| `--via` | Uses | Needs |
+|---|---|---|
+| `f7t` | [FirecREST](https://docs.cscs.ch/access/firecrest/), the HTTP API of CSCS | [API keys][ref-quickstart-setup] |
+| `ssh` | the login node | `ssh <cluster>` works, with your own ssh configuration |
+
+The session is the same in both cases.
+FirecREST sometimes refuses requests for a few minutes because its own connection to the cluster is "unhealthy".
+`alps` waits for that, at most 3 minutes; if it takes longer, use `--via=ssh`.
+
+To change the default, set `via: ssh` in the [configuration file][ref-usage-config].
+`alps stop` uses the way in which the session was started, unless you give it `--via`.
 
 [](){#ref-usage-config}
 ### Named configurations
@@ -79,6 +97,7 @@ An option on the command line wins over the value in the file.
 The file can also set these at the top level:
 
 * `auth-key-file`: the file with the Tailscale auth key for jobs;
+* `via`: `f7t` or `ssh`, for sessions that do not set it; an entry can have its own `via:`;
 * `api-keys`: the name of the CSCS API key file, if it is not `default`.
 
 A misspelled key is an error.

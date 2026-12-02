@@ -44,6 +44,7 @@ type sessionKeys struct {
 type sessionState struct {
 	Name      string    `json:"name"` // also the agent's name on the tailnet
 	Cluster   string    `json:"cluster"`
+	Via       string    `json:"via,omitempty"` // how the job was submitted
 	Partition string    `json:"partition"`
 	JobID     string    `json:"job_id"`
 	Started   time.Time `json:"started"`

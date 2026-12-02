@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -29,6 +30,7 @@ const (
 type connectOptions struct {
 	session   string
 	cluster   string
+	via       string
 	limit     time.Duration
 	partition string
 	account   string
@@ -59,6 +61,7 @@ func resolveOptions(fs *pflag.FlagSet, cfg configFile) (connectOptions, error) {
 		return def
 	}
 	o.cluster = pick("cluster", preset.Cluster, "")
+	o.via = pick("via", cmp.Or(preset.Via, cfg.Via), defaultVia)
 	o.partition = pick("partition", preset.Partition, defaultPartition)
 	o.account = pick("account", preset.Account, "")
 	o.uenv = pick("uenv", preset.Uenv.Name, "")
@@ -71,6 +74,9 @@ func resolveOptions(fs *pflag.FlagSet, cfg configFile) (connectOptions, error) {
 		return o, errors.New("no cluster: give --cluster, or --config with a configuration that names one")
 	}
 	if err := checkCluster(o.cluster); err != nil {
+		return o, err
+	}
+	if err := checkVia(o.via); err != nil {
 		return o, err
 	}
 	if o.view != "" && o.uenv == "" {
@@ -105,6 +111,7 @@ func resolveOptions(fs *pflag.FlagSet, cfg configFile) (connectOptions, error) {
 func connectFlags() *pflag.FlagSet {
 	fs := pflag.NewFlagSet("alps connect", pflag.ExitOnError)
 	fs.StringP("cluster", "c", "", "cluster to start the session on: "+strings.Join(slices.Sorted(maps.Keys(clusters)), ", "))
+	fs.String("via", "", "how to reach the cluster: "+viaF7T+" (FirecREST, with API keys) or "+viaSSH+" ('ssh <cluster>' must work) (default "+defaultVia+")")
 	fs.StringP("time", "t", "", "time limit, such as 10m or 3h (default "+defaultTimeLimit+")")
 	fs.StringP("partition", "p", "", "Slurm partition (default "+defaultPartition+")")
 	fs.StringP("session", "s", "", "name of the session (default: the configuration's name, or a generated name)")
@@ -166,13 +173,13 @@ func cmdConnect(args []string) error {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
-	// Check the API keys and the agent first, to fail early.
-	r, err := newRemote(cfg, o.cluster)
+	// Check the access to the cluster and the agent first, to fail early.
+	r, err := newRemote(cfg, o.cluster, o.via)
 	if err != nil {
 		return err
 	}
 	progress("checking the agent on %s", o.cluster)
-	agent, err := agentToInstall(ctx, r, agentFlag)
+	agent, err := agentToInstall(ctx, r, clusters[o.cluster].arch, agentFlag)
 	if err != nil {
 		return err
 	}
@@ -222,6 +229,7 @@ func cmdConnect(args []string) error {
 	st := sessionState{
 		Name:      o.session,
 		Cluster:   o.cluster,
+		Via:       o.via,
 		Partition: o.partition,
 		JobID:     job,
 		Started:   started,
@@ -253,10 +261,10 @@ https://bcumming.github.io/alps/quickstart/#tailscale-auth-key`, err)
 
 // agentToInstall returns the agent build to copy to the cluster, or nil if the
 // cluster has it already. path is the build, or "" to find it.
-func agentToInstall(ctx context.Context, r *remote, path string) (*agentBuild, error) {
+func agentToInstall(ctx context.Context, r remote, arch, path string) (*agentBuild, error) {
 	if path == "" {
 		var err error
-		if path, err = agentBinary(r.arch); err != nil {
+		if path, err = agentBinary(arch); err != nil {
 			return nil, err
 		}
 	}
@@ -277,7 +285,7 @@ func agentToInstall(ctx context.Context, r *remote, path string) (*agentBuild, e
 // waitForSession waits until the job's agent is on the tailnet and accepts
 // the session key, and returns the time at which it did. It fails if the job
 // leaves the queue first.
-func waitForSession(ctx context.Context, tailnet *sharedClient, r *remote, name, job string, keys sessionKeys, limit time.Duration) (time.Time, error) {
+func waitForSession(ctx context.Context, tailnet *sharedClient, r remote, name, job string, keys sessionKeys, limit time.Duration) (time.Time, error) {
 	if limit > 0 {
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(ctx, limit)
@@ -299,7 +307,7 @@ func waitForSession(ctx context.Context, tailnet *sharedClient, r *remote, name,
 			return time.Now(), nil
 		}
 		if !time.Now().Before(nextQueueCheck) {
-			// A failed check is not an error: FirecREST may be briefly out of
+			// A failed check is not an error: the cluster may be briefly out of
 			// reach, or not know the job yet, while the job is fine.
 			// The short timeout keeps it from holding up the session.
 			checkCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
@@ -326,7 +334,7 @@ func waitForSession(ctx context.Context, tailnet *sharedClient, r *remote, name,
 
 // jobEndedError reports a job that ended too early, with what it printed: its
 // output is removed from the cluster with the session.
-func jobEndedError(ctx context.Context, r *remote, name, job, state string) error {
+func jobEndedError(ctx context.Context, r remote, name, job, state string) error {
 	printed := "it printed nothing"
 	if out, err := r.jobOutput(ctx, name, job); err != nil {
 		printed = fmt.Sprintf("its output could not be read: %v", err)

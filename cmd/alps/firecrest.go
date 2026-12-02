@@ -101,7 +101,7 @@ type firecrest struct {
 	system string // name of the cluster
 	keys   apiKeys
 	client *http.Client
-	pause  time.Duration // before a request is repeated
+	pause  time.Duration // before a request is repeated the first time
 }
 
 func newFirecrest(base, tokenURL, system string, keys apiKeys) *firecrest {
@@ -128,6 +128,12 @@ type apiError struct {
 }
 
 func (e *apiError) Error() string { return fmt.Sprintf("%s (HTTP %d)", e.message, e.status) }
+
+// unhealthy reports whether FirecREST refused a request because its last check
+// of the cluster failed.
+func (e *apiError) unhealthy() bool {
+	return e.status == http.StatusServiceUnavailable && strings.Contains(e.message, "unhealthy")
+}
 
 func isNotFound(err error) bool {
 	var e *apiError
@@ -178,8 +184,11 @@ func (f *firecrest) do(ctx context.Context, r request, out any) error {
 		target += "?" + r.query.Encode()
 	}
 
-	const attempts = 3
-	throttled := 0
+	const (
+		attempts       = 5
+		unhealthyTries = 12
+	)
+	throttled, unhealthy := 0, 0
 	for attempt := 1; ; attempt++ {
 		data, wait, err := f.send(ctx, r.method, target, contentType, body, timeout)
 		if err == nil {
@@ -193,7 +202,29 @@ func (f *firecrest) do(ctx context.Context, r request, out any) error {
 		}
 		err = fmt.Errorf("FirecREST on %s: %w", f.system, err)
 		var e *apiError
-		if !errors.As(err, &e) || attempt == attempts {
+		if !errors.As(err, &e) {
+			return err
+		}
+		if e.unhealthy() {
+			// FirecREST checks its connection to the cluster every two minutes,
+			// and after a failed check refuses all requests until the next. The
+			// request had no effect, so it can always be repeated.
+			attempt--
+			wait = 8 * f.pause
+			if unhealthy++; unhealthy == 1 && canWait(ctx, wait) {
+				progress("waiting for FirecREST, at most %v: %s", unhealthyTries*wait, e.message)
+			}
+			if unhealthy == unhealthyTries || !canWait(ctx, wait) {
+				return fmt.Errorf("%w; you can use --via %s instead", err, viaSSH)
+			}
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-time.After(wait):
+			}
+			continue
+		}
+		if attempt == attempts {
 			return err
 		}
 		switch {
@@ -206,9 +237,9 @@ func (f *firecrest) do(ctx context.Context, r request, out any) error {
 			return err
 		}
 		if wait == 0 {
-			wait = f.pause
+			wait = f.pause << (attempt - 1)
 		}
-		if end, ok := ctx.Deadline(); ok && time.Until(end) < wait {
+		if !canWait(ctx, wait) {
 			return err
 		}
 		if e.status == http.StatusTooManyRequests {
@@ -222,6 +253,12 @@ func (f *firecrest) do(ctx context.Context, r request, out any) error {
 		case <-time.After(wait):
 		}
 	}
+}
+
+// canWait reports whether there is time to wait before ctx ends.
+func canWait(ctx context.Context, wait time.Duration) bool {
+	end, ok := ctx.Deadline()
+	return !ok || time.Until(end) > wait
 }
 
 // send sends a request once. With an error it also returns how long the

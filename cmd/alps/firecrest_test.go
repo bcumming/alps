@@ -34,7 +34,7 @@ type fakeFirecrest struct {
 	fail func(r *http.Request) (int, string)
 }
 
-func newFakeFirecrest(t *testing.T) (*fakeFirecrest, *remote) {
+func newFakeFirecrest(t *testing.T) (*fakeFirecrest, *f7tRemote) {
 	t.Helper()
 	f := &fakeFirecrest{root: t.TempDir(), expires: 300}
 	f.Server = httptest.NewServer(http.HandlerFunc(f.serve))
@@ -45,10 +45,10 @@ func newFakeFirecrest(t *testing.T) (*fakeFirecrest, *remote) {
 	return f, f.remote("secret")
 }
 
-func (f *fakeFirecrest) remote(secret string) *remote {
+func (f *fakeFirecrest) remote(secret string) *f7tRemote {
 	api := newFirecrest(f.URL+"/api", f.URL+"/token", "daint", apiKeys{id: "id", secret: secret, source: "test"})
 	api.pause = time.Millisecond
-	return &remote{host: "daint", arch: "arm64", api: api}
+	return &f7tRemote{host: "daint", arch: "arm64", api: api}
 }
 
 func (f *fakeFirecrest) local(path string) string { return filepath.Join(f.root, path) }
@@ -167,7 +167,7 @@ func (f *fakeFirecrest) serve(w http.ResponseWriter, r *http.Request) {
 
 const testSessionDir = "/users/alice/.local/state/alps/sessions/test"
 
-func TestRemote(t *testing.T) {
+func TestF7TRemote(t *testing.T) {
 	f, r := newFakeFirecrest(t)
 	ctx := context.Background()
 	if sum, err := r.installedAgent(ctx); err != nil || sum != "" {
@@ -180,7 +180,7 @@ func TestRemote(t *testing.T) {
 	noise := make([]byte, 2*maxUpload+1000)
 	rand.New(rand.NewSource(1)).Read(noise)
 	os.WriteFile(build, append([]byte("#!/bin/sh\necho \"agent: $*\"\nexit 0\n"), noise...), 0o600)
-	agent, err := agentToInstall(ctx, r, build)
+	agent, err := agentToInstall(ctx, r, r.arch, build)
 	if err != nil || agent == nil {
 		t.Fatalf("agentToInstall = %v, %v", agent, err)
 	}
@@ -269,11 +269,11 @@ func TestRemote(t *testing.T) {
 
 	// The next session finds the build in place.
 	os.WriteFile(build, original, 0o600)
-	if agent, err := agentToInstall(ctx, r, build); err != nil || agent != nil {
+	if agent, err := agentToInstall(ctx, r, r.arch, build); err != nil || agent != nil {
 		t.Errorf("agentToInstall after the installation = %v, %v", agent, err)
 	}
 	options.agent = nil
-	if out, err := run(jobScript("/users/alice", "arm64", options)); err != nil || !strings.HasPrefix(out, "agent: ") {
+	if out, err := run(jobScript("/users/alice", "arm64", options, true)); err != nil || !strings.HasPrefix(out, "agent: ") {
 		t.Errorf("job without an installation: %q, %v", out, err)
 	}
 
@@ -346,6 +346,36 @@ func TestSubmitFailure(t *testing.T) {
 	}
 }
 
+// TestUnhealthy checks that a submission that FirecREST refused because of its
+// own state is repeated: it did not reach Slurm.
+func TestUnhealthy(t *testing.T) {
+	f, r := newFakeFirecrest(t)
+	refused := 0
+	f.fail = func(r *http.Request) (int, string) {
+		if strings.HasSuffix(r.URL.Path, "/jobs") && refused < 3 {
+			refused++
+			return 503, `{"message":"The scheduler service for the requested system (daint) is unhealthy."}`
+		}
+		return 0, ""
+	}
+	if id, err := r.submit(context.Background(), jobOptions{name: "test", minutes: 30, partition: "debug"}, nil); err != nil || id != "4242" || refused != 3 {
+		t.Errorf("submit = %q, %v after %d refusals", id, err, refused)
+	}
+	// A cancellation that fails while the job runs is tried again.
+	f.state = "RUNNING"
+	failed := 0
+	f.fail = func(r *http.Request) (int, string) {
+		if r.Method == "DELETE" && strings.HasSuffix(r.URL.Path, "/4242") && failed < 2 {
+			failed++
+			return 500, `{"message":"Unable to establish SSH connection."}`
+		}
+		return 0, ""
+	}
+	if err := r.cancel(context.Background(), "test", "4242"); err != nil || !f.canceled {
+		t.Errorf("cancel: %v, canceled=%v", err, f.canceled)
+	}
+}
+
 // TestSubmitInterrupted checks that Ctrl-C while the files are copied leaves
 // no files and no job.
 func TestSubmitInterrupted(t *testing.T) {
@@ -390,6 +420,7 @@ func TestFirecrestErrors(t *testing.T) {
 		t.Errorf("wrong keys: %v", err)
 	}
 
+	const unhealthy = `{"errorType":"error","message":"The ssh service for the requested system (daint) is unhealthy."}`
 	count := 0
 	for _, tc := range []struct {
 		status    int
@@ -399,8 +430,10 @@ func TestFirecrestErrors(t *testing.T) {
 		wantErr   string // "" if the request succeeds in the end
 	}{
 		{429, `{"message":"Message throttled out"}`, 1, 2, ""},
-		{502, `not json`, 2, 3, ""},
-		{502, `not json`, 9, 3, "Bad Gateway"},
+		{502, `not json`, 4, 5, ""},
+		{502, `not json`, 99, 5, "Bad Gateway"},
+		{503, unhealthy, 11, 12, ""},
+		{503, unhealthy, 99, 12, "--via ssh"},
 		{403, `{"code":"900908","message":"Resource forbidden "}`, 9, 1, "not subscribed"},
 		{401, `{"message":"Invalid token"}`, 9, 1, "not accepted"},
 		{302, ``, 9, 1, "Found"},

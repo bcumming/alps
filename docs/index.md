@@ -13,7 +13,7 @@ $ alps ssh test
 
 `alps connect` submits a Slurm job that runs a small ssh server, the *agent*, on the compute node.
 The agent and your machine both join your private [Tailscale](https://tailscale.com) network, a *tailnet*, and talk to each other there.
-The job is submitted through [FirecREST](https://docs.cscs.ch/access/firecrest/), the HTTP API of CSCS, so you do not need ssh access to the cluster.
+The job is submitted through [FirecREST](https://docs.cscs.ch/access/firecrest/), the HTTP API of CSCS, or with ssh.
 A session survives a closed laptop or a change of network, and lasts until the job's time limit.
 
 !!! warning "Status"

@@ -8,7 +8,8 @@ The agent is reachable by every node on your tailnet, so it does not rely on the
   The agent accepts only that session's client key, and ssh accepts only that session's host key.
   Your own ssh keys are never sent to the compute node.
 * **`agent.json`** holds the auth key, the agent's private host key and the client's public key.
-  It is uploaded through FirecREST, so the CSCS API gateway handles its content.
+  With `--via=f7t` it is uploaded through FirecREST, so the CSCS API gateway handles its content.
+  With `--via=ssh` it travels on the standard input of the ssh connection, never on a command line.
   It is never part of the job script or the job's environment, because Slurm stores those.
   Its directory gets mode 700 before anything is uploaded, and the agent refuses to read the file if other users can.
   The agent deletes it on start; `alps stop`, and a failed `alps connect`, delete it if the agent never ran.

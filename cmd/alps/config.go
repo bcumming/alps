@@ -21,13 +21,16 @@ type configFile struct {
 	// AuthKeyFile is the file that holds the tailnet auth key for jobs.
 	AuthKeyFile string `yaml:"auth-key-file"`
 	// APIKeys is the name of the file with the CSCS API keys: see apiKeysPath.
-	APIKeys  string          `yaml:"api-keys"`
+	APIKeys string `yaml:"api-keys"`
+	// Via is how to reach the cluster, for sessions that do not set it.
+	Via      string          `yaml:"via"`
 	Sessions []configSession `yaml:"sessions"`
 }
 
 type configSession struct {
 	Name      string `yaml:"name"`
 	Cluster   string `yaml:"cluster"`
+	Via       string `yaml:"via"`
 	Time      string `yaml:"time"`
 	Partition string `yaml:"partition"`
 	Account   string `yaml:"account"`

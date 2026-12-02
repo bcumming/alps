@@ -114,7 +114,7 @@ func TestResolveOptions(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := connectOptions{
-		session: "daint-debug", cluster: "daint", limit: 30 * time.Minute,
+		session: "daint-debug", cluster: "daint", via: "f7t", limit: 30 * time.Minute,
 		partition: "debug", uenv: "prgenv-gnu/25.6:v2", view: "default",
 	}
 	if o != want {
@@ -127,7 +127,7 @@ func TestResolveOptions(t *testing.T) {
 		t.Fatal(err)
 	}
 	want = connectOptions{
-		session: "mine", cluster: "eiger", limit: 10 * time.Minute,
+		session: "mine", cluster: "eiger", via: "f7t", limit: 10 * time.Minute,
 		partition: "normal", account: "csstaff",
 	}
 	if o != want {
@@ -143,7 +143,29 @@ func TestResolveOptions(t *testing.T) {
 		t.Errorf("defaults: got %+v", o)
 	}
 
+	// The way to the cluster: flag, configuration, general setting, default.
+	via := func(args ...string) string {
+		t.Helper()
+		o, err := resolve(args...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return o.via
+	}
+	if got := via("--cluster", "daint", "--via=ssh"); got != "ssh" {
+		t.Errorf("--via=ssh: %q", got)
+	}
+	cfg.Via = "ssh"
+	if got := via("--cluster", "daint"); got != "ssh" {
+		t.Errorf("via: ssh in general: %q", got)
+	}
+	cfg.Sessions[0].Via = "f7t"
+	if got := via("--config", cfg.Sessions[0].Name); got != "f7t" {
+		t.Errorf("via: f7t in the named configuration: %q", got)
+	}
+
 	for _, bad := range [][]string{
+		{"--cluster", "daint", "--via", "http"},
 		{},                                    // no cluster
 		{"--config", "nope"},                  // unknown configuration
 		{"--cluster", "daint", "--view", "v"}, // view without uenv

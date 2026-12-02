@@ -33,7 +33,18 @@ Keep the agent files in the same directory as `alps`: `alps connect` copies the 
 [](){#ref-quickstart-setup}
 ## Set up
 
+### Access to the cluster
+
+`alps` can submit jobs in two ways: you need one of them.
+
+* `f7t`, the default: FirecREST, with API keys that you create once, as described below.
+* `ssh`: `ssh <cluster>` must work, for example `ssh daint`.
+  See the [CSCS ssh documentation](https://docs.cscs.ch/access/ssh/).
+  Use it with `alps connect --via=ssh`, or [make it the default][ref-usage-via].
+
 ### CSCS API keys
+
+Skip this if you use ssh.
 
 `alps` submits jobs through [FirecREST](https://docs.cscs.ch/access/firecrest/), with the keys of an application of the [CSCS Developer Portal](https://developer.cscs.ch).
 Follow the [portal's documentation](https://docs.cscs.ch/services/devportal/) to create an application, subscribe it to FirecREST version 2 and generate its keys.
