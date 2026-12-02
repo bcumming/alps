@@ -19,8 +19,10 @@ import (
 // configFile is sessions.yaml: named sets of connection options.
 type configFile struct {
 	// AuthKeyFile is the file that holds the tailnet auth key for jobs.
-	AuthKeyFile string          `yaml:"auth-key-file"`
-	Sessions    []configSession `yaml:"sessions"`
+	AuthKeyFile string `yaml:"auth-key-file"`
+	// APIKeys is the name of the file with the CSCS API keys: see apiKeysPath.
+	APIKeys  string          `yaml:"api-keys"`
+	Sessions []configSession `yaml:"sessions"`
 }
 
 type configSession struct {

@@ -60,6 +60,19 @@ func cmdStatus(args []string) error {
 	return nil
 }
 
+// cancelSession ends a session on its cluster.
+func cancelSession(ctx context.Context, st sessionState) error {
+	cfg, err := loadConfig(configPath())
+	if err != nil {
+		return err
+	}
+	r, err := newRemote(cfg, st.Cluster)
+	if err != nil {
+		return err
+	}
+	return r.cancel(ctx, st.Name, st.JobID)
+}
+
 func cmdStop(args []string) error {
 	fs := pflag.NewFlagSet("alps stop", pflag.ExitOnError)
 	localOnly := fs.Bool("local", false, "only remove this machine's record of the session; do not contact the cluster")
@@ -76,9 +89,9 @@ func cmdStop(args []string) error {
 		return err
 	}
 	if !*localOnly {
-		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+		ctx, cancel := context.WithTimeout(context.Background(), cleanupTimeout)
 		defer cancel()
-		if err := (remote{host: st.Cluster}).cancel(ctx, st.Name, st.JobID); err != nil {
+		if err := cancelSession(ctx, st); err != nil {
 			return fmt.Errorf("could not cancel job %s: %w (the session is kept; 'alps stop --local %s' removes it from this machine only)", st.JobID, err, st.Name)
 		}
 	}

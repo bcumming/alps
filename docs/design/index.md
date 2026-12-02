@@ -12,22 +12,23 @@ flowchart LR
         connect[alps connect]
     end
     subgraph cluster
-        login[login node]
+        slurm[Slurm and file systems]
         subgraph job [Slurm job on a compute node]
             agent[alps agent] --> shell
         end
     end
-    connect -- "ssh: sbatch, squeue, scancel" --> login
-    login -. Slurm .-> job
+    connect -- "HTTPS" --> f7t[FirecREST]
+    f7t -- "files, jobs" --> slurm
+    slurm -. starts .-> job
     proxy == "ssh over the tailnet" ==> agent
 ```
 
 There are two paths to the cluster:
 
-* **Control**: the system `ssh <cluster>` to the login node, used only to install the agent and to submit, query and cancel the job.
+* **Control**: [FirecREST](https://docs.cscs.ch/access/firecrest/), the HTTP API of CSCS, used only to install the agent and to submit, query and cancel the job.
 * **Data**: ssh from your machine straight to the agent on the compute node, over the tailnet.
 
-The data path does not pass through the login node.
+The data path does not pass through FirecREST or a login node.
 Both ends make outgoing connections only, which is why it works for a compute node that accepts no incoming connections and for a laptop behind NAT.
 
 The rest of this section:
@@ -43,7 +44,7 @@ The rest of this section:
 **Stripped programs.**
 The makefile builds with `-ldflags="-s -w"`, which leaves out the symbol table and debug info.
 This makes each program about a third smaller: the macOS arm64 client goes from 32.6 MB to 21.6 MB.
-The agent is also quicker to copy to a cluster.
+The agent is also quicker to copy to a cluster, and needs fewer [parts][ref-design-agent-install].
 Most of what remains is the Tailscale node built into the program.
 
 Stack traces from a panic are not affected, but a debugger such as `delve` needs the debug info.

@@ -7,9 +7,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net"
 	"os"
 	"os/signal"
+	"slices"
+	"strings"
 	"syscall"
 	"time"
 
@@ -69,11 +72,16 @@ func resolveOptions(fs *pflag.FlagSet, cfg configFile) (connectOptions, error) {
 	if o.cluster == "" {
 		return o, errors.New("no cluster: give --cluster, or --config with a configuration that names one")
 	}
-	if !clusterNameRE.MatchString(o.cluster) {
-		return o, fmt.Errorf("invalid cluster name %q", o.cluster)
+	if err := checkCluster(o.cluster); err != nil {
+		return o, err
 	}
 	if o.view != "" && o.uenv == "" {
 		return o, errors.New("--view needs --uenv")
+	}
+	for _, v := range []string{o.uenv, o.view} {
+		if v != "" && !uenvRE.MatchString(v) {
+			return o, fmt.Errorf("invalid name of a uenv or view: %q", v)
+		}
 	}
 	var err error
 	if o.limit, err = parseTimeLimit(pick("time", preset.Time, defaultTimeLimit)); err != nil {
@@ -98,14 +106,14 @@ func resolveOptions(fs *pflag.FlagSet, cfg configFile) (connectOptions, error) {
 // connectFlags defines the flags of 'alps connect'.
 func connectFlags() *pflag.FlagSet {
 	fs := pflag.NewFlagSet("alps connect", pflag.ExitOnError)
-	fs.StringP("cluster", "c", "", "cluster to start the session on; 'ssh <cluster>' must work")
+	fs.StringP("cluster", "c", "", "cluster to start the session on: "+strings.Join(slices.Sorted(maps.Keys(clusters)), ", "))
 	fs.StringP("time", "t", "", "time limit, such as 10m or 3h (default "+defaultTimeLimit+")")
 	fs.StringP("partition", "p", "", "Slurm partition (default "+defaultPartition+")")
 	fs.StringP("session", "s", "", "name of the session (default: the configuration's name, or a generated name)")
 	fs.String("config", "", "take the options from this entry of "+configPath())
 	fs.String("uenv", "", "uenv to start in the session")
 	fs.String("view", "", "uenv view; needs --uenv")
-	fs.StringP("account", "A", "", "Slurm account to charge")
+	fs.StringP("account", "A", "", "Slurm account to charge (default: your primary project)")
 	fs.StringP("auth-key-file", "k", "", "file with the tailnet auth key for the job (default: 'auth-key-file' in the configuration, or "+defaultAuthKeyPath()+")")
 	fs.String("client-auth-key-file", "", "join this machine to the tailnet with this auth key instead of a browser login")
 	fs.String("agent-binary", "", "agent build to copy to the cluster (default: found beside this program)")
@@ -125,7 +133,7 @@ func cmdConnect(args []string) error {
 	}
 	keyFile, _ := fs.GetString("auth-key-file")
 	clientKeyFile, _ := fs.GetString("client-auth-key-file")
-	agentPath, _ := fs.GetString("agent-binary")
+	agentFlag, _ := fs.GetString("agent-binary")
 	wait, _ := fs.GetDuration("wait")
 	verbose, _ := fs.GetBool("verbose")
 
@@ -150,7 +158,7 @@ func cmdConnect(args []string) error {
 	}
 	authKey, err := readAuthKey(authKeyPath)
 	if err != nil {
-		return fmt.Errorf("the tailnet auth key for the job: %w", err)
+		return authKeyError(err)
 	}
 	clientAuthKey := ""
 	if clientKeyFile != "" {
@@ -162,20 +170,25 @@ func cmdConnect(args []string) error {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
-	// Join the tailnet first: a first run needs a browser login, and that
-	// should not happen while a job waits.
+	// Check the API keys and the agent first, to fail early.
+	r, err := newRemote(cfg, o.cluster)
+	if err != nil {
+		return err
+	}
+	progress("checking the agent on %s", o.cluster)
+	agent, err := agentToInstall(ctx, r, agentFlag)
+	if err != nil {
+		return err
+	}
+
+	// Join the tailnet before submitting: a first run needs a browser login,
+	// and that should not happen while a job waits.
 	progress("joining the tailnet")
 	ts, err := joinClient(ctx, clientAuthKey, verbose)
 	if err != nil {
 		return err
 	}
 	defer ts.Close()
-
-	r := remote{host: o.cluster}
-	progress("checking the agent on %s", o.cluster)
-	if err := ensureAgent(ctx, r, agentPath); err != nil {
-		return err
-	}
 
 	keys, err := newSession(o.session, authKey)
 	if err != nil {
@@ -192,6 +205,7 @@ func cmdConnect(args []string) error {
 		account:   o.account,
 		uenv:      o.uenv,
 		view:      o.view,
+		agent:     agent,
 	}, agentFile)
 	if err != nil {
 		return err
@@ -202,7 +216,7 @@ func cmdConnect(args []string) error {
 	if err != nil {
 		// Do not leave a job, or the session file with its auth key, behind.
 		progress("cancelling job %s", job)
-		cleanup, cancel := context.WithTimeout(context.Background(), time.Minute)
+		cleanup, cancel := context.WithTimeout(context.Background(), cleanupTimeout)
 		defer cancel()
 		if cerr := r.cancel(cleanup, o.session, job); cerr != nil {
 			progress("could not cancel job %s on %s: %v", job, o.cluster, cerr)
@@ -239,37 +253,47 @@ func joinClient(ctx context.Context, authKey string, verbose bool) (*tsnet.Serve
 	})
 }
 
-// ensureAgent copies the agent build to the cluster if the one there is
-// missing or differs from the local one.
-func ensureAgent(ctx context.Context, r remote, path string) error {
-	machine, remoteSum, err := r.probe(ctx)
-	if err != nil {
-		return err
-	}
+// authKeyError explains what the auth key for the job is for: a new user has
+// none yet.
+func authKeyError(err error) error {
+	return fmt.Errorf(`no Tailscale auth key for the job: %w
+
+The job joins your tailnet with this key, because nobody can log in through a
+browser there. Create a reusable and ephemeral key at
+
+    https://login.tailscale.com/admin/settings/keys
+
+and save it in that file, or give another file with --auth-key-file. See
+https://bcumming.github.io/alps/quickstart/#tailscale-auth-key`, err)
+}
+
+// agentToInstall returns the agent build to copy to the cluster, or nil if the
+// cluster has it already. path is the build, or "" to find it.
+func agentToInstall(ctx context.Context, r *remote, path string) (*agentBuild, error) {
 	if path == "" {
-		arch, err := goArch(machine)
-		if err != nil {
-			return err
-		}
-		if path, err = agentBinary(arch); err != nil {
-			return err
+		var err error
+		if path, err = agentBinary(r.arch); err != nil {
+			return nil, err
 		}
 	}
-	localSum, err := fileSHA256(path)
+	agent, err := readAgentBuild(path)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	if localSum == remoteSum {
-		return nil
+	installed, err := r.installedAgent(ctx)
+	if err != nil {
+		return nil, err
 	}
-	progress("copying the agent to %s", r.host)
-	return r.install(ctx, path)
+	if installed == agent.sum {
+		return nil, nil
+	}
+	return agent, nil
 }
 
 // waitForSession waits until the job's agent is on the tailnet and accepts
 // the session key, and returns the time at which it did. It fails if the job
 // leaves the queue first.
-func waitForSession(ctx context.Context, ts *tsnet.Server, r remote, name, job string, keys sessionKeys, limit time.Duration) (time.Time, error) {
+func waitForSession(ctx context.Context, ts *tsnet.Server, r *remote, name, job string, keys sessionKeys, limit time.Duration) (time.Time, error) {
 	if limit > 0 {
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(ctx, limit)
@@ -297,11 +321,15 @@ func waitForSession(ctx context.Context, ts *tsnet.Server, r remote, name, job s
 			}
 		}
 		if !time.Now().Before(nextQueueCheck) {
-			// A failed check is not an error: the login node may be briefly
-			// out of reach while the job is fine.
-			if state, err := r.jobState(ctx, job); err == nil {
-				if state == "" {
-					return time.Time{}, fmt.Errorf("job %s ended before its agent joined the tailnet; its output is in %s:~/.local/state/alps/sessions/%s/job-%s.out", job, r.host, name, job)
+			// A failed check is not an error: FirecREST may be briefly out of
+			// reach, or not know the job yet, while the job is fine.
+			// The short timeout keeps it from holding up the session.
+			checkCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+			state, ended, err := r.jobState(checkCtx, job)
+			cancel()
+			if err == nil {
+				if ended {
+					return time.Time{}, jobEndedError(ctx, r, name, job, state)
 				}
 				if state != lastState {
 					progress("job %s is %s", job, state)
@@ -316,6 +344,18 @@ func waitForSession(ctx context.Context, ts *tsnet.Server, r remote, name, job s
 		case <-time.After(time.Second):
 		}
 	}
+}
+
+// jobEndedError reports a job that ended too early, with what it printed: its
+// output is removed from the cluster with the session.
+func jobEndedError(ctx context.Context, r *remote, name, job, state string) error {
+	printed := "it printed nothing"
+	if out, err := r.jobOutput(ctx, name, job); err != nil {
+		printed = fmt.Sprintf("its output could not be read: %v", err)
+	} else if out != "" {
+		printed = "it printed:\n" + out
+	}
+	return fmt.Errorf("job %s ended (%s) before its agent joined the tailnet; %s", job, state, printed)
 }
 
 // waitError names the reason a wait ended.

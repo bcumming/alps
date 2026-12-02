@@ -23,4 +23,7 @@ For that client it serves:
 
 Each process starts with the agent's own environment, so it sees what the job sees, plus any variables the client sends.
 
+If the node has no terminfo entry for the client's terminal, the agent sets `TERM` to `xterm-256color`.
+Otherwise new terminals such as Ghostty (`xterm-ghostty`) are unknown to programs on the cluster.
+
 On `SIGTERM`, at the time limit or from `scancel`, the agent closes the server, logs out of the tailnet so that its node is removed at once, and deletes its state.

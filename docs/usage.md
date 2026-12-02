@@ -20,8 +20,8 @@ All of them run on your own machine, and list their flags with `--help`.
 
 ```console
 $ alps connect --cluster daint --time 30m --session test
-alps: joining the tailnet
 alps: checking the agent on daint
+alps: joining the tailnet
 alps: submitted job 1234567
 alps: job 1234567 is PENDING
 alps: job 1234567 is RUNNING
@@ -35,10 +35,10 @@ The session keeps running until the job's time limit.
 
 | Option | Meaning | Default |
 |---|---|---|
-| `--cluster`, `-c` | cluster to start the session on | required |
+| `--cluster`, `-c` | `daint`, `eiger`, `clariden` or `santis` | required |
 | `--time`, `-t` | time limit: `10m`, `3h`, `1h30m`, `2d` | `30m` |
 | `--partition`, `-p` | Slurm partition | `normal` |
-| `--account`, `-A` | Slurm account to charge | your default account |
+| `--account`, `-A` | Slurm account to charge | your primary project |
 | `--session`, `-s` | name of the session | see below |
 | `--uenv` | [uenv](https://docs.cscs.ch/software/uenv/) to start in the session | none |
 | `--view` | uenv view; needs `--uenv` | none |
@@ -77,7 +77,11 @@ $ alps ssh daint-debug
 
 Only `name` is required in an entry.
 An option on the command line wins over the value in the file.
-The file can also set `auth-key-file:` at the top level.
+The file can also set these at the top level:
+
+* `auth-key-file`: the file with the Tailscale auth key for jobs;
+* `api-keys`: the name of the CSCS API key file, if it is not `default`.
+
 A misspelled key is an error.
 
 [](){#ref-usage-ssh}
@@ -97,6 +101,12 @@ Shells and commands run inside the job's allocation, with the job's environment:
 
 Forwarding a port of the compute node to your machine (`-L`) works.
 Remote forwarding (`-R`), ssh agent forwarding and X11 forwarding are not supported.
+
+[](){#ref-usage-one-connection}
+!!! warning "Known issue: one connection at a time"
+    A second `alps ssh`, `scp` or `alps connect` while a connection is open can freeze both, also if they are for different sessions.
+    Each one joins the tailnet with the same identity of your machine, and the tailnet delivers to only one of them.
+    To forward a port and use a shell at the same time, do both in one command: `alps ssh test -L 8000:localhost:8000`.
 
 [](){#ref-usage-plain-ssh}
 ### Plain ssh, scp and editors
@@ -145,10 +155,12 @@ On your machine:
 |---|---|
 | `~/.config/alps/sessions.yaml` | named configurations |
 | `~/.config/alps/auth-key` | Tailscale auth key for jobs |
+| `~/.config/cscs/api-keys/default.env` | CSCS API keys |
 | `~/.local/state/alps/tsnet/` | this machine's tailnet login |
 | `~/.local/state/alps/sessions/<session>/` | the session's private key, the agent's host key and the job details |
 | `~/.local/state/alps/ssh_config` | ssh entries for the running sessions |
 
+`CSCS_CLIENT_ID` and `CSCS_CLIENT_SECRET` in the environment replace the API key file.
 `$XDG_CONFIG_HOME` and `$XDG_STATE_HOME` replace `~/.config` and `~/.local/state` when they are set.
 
 On the cluster:
@@ -158,5 +170,5 @@ On the cluster:
 | `~/.local/share/alps/alps-<machine type>` | the agent build |
 | `~/.local/state/alps/sessions/<session>/` | the job's output, in `job-<id>.out` |
 
-The job's output is the place to look when a session fails to start.
-`alps stop` removes it; a session that ends at its time limit leaves it behind.
+If a session fails to start, `alps connect` prints the end of the job's output and removes the file.
+`alps stop` removes it too; a session that ends at its time limit leaves it behind.

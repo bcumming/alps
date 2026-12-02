@@ -4,8 +4,7 @@
 ## Requirements
 
 * macOS or Linux, with `ssh` and [Go](https://go.dev/dl/) 1.27.4 or later.
-* `ssh <cluster>` must log you in to each cluster you use, for example `ssh daint`.
-  See the [CSCS ssh documentation](https://docs.cscs.ch/access/ssh/).
+* A CSCS account with access to Daint, Eiger, Clariden or Santis.
 * A [Tailscale](https://tailscale.com) account.
   Tailscale does not have to be installed, on your machine or on the cluster.
 
@@ -33,6 +32,38 @@ Keep the agent files in the same directory as `alps`: `alps connect` copies the 
 
 [](){#ref-quickstart-setup}
 ## Set up
+
+### CSCS API keys
+
+`alps` submits jobs through [FirecREST](https://docs.cscs.ch/access/firecrest/), with the keys of an application of the [CSCS Developer Portal](https://developer.cscs.ch).
+Follow the [portal's documentation](https://docs.cscs.ch/services/devportal/) to create an application, subscribe it to FirecREST version 2 and generate its keys.
+Give the application 20 requests per minute or more if you can: with fewer, `alps` sometimes has to wait for the next minute.
+Each platform has its own FirecREST: subscribe to the ones for the clusters you use.
+
+| Platform | Clusters |
+|---|---|
+| HPC | Daint, Eiger |
+| ML | Clariden |
+| Climate and Weather | Santis |
+
+Save the keys in a file that only you can read:
+
+```console
+$ mkdir -p ~/.config/cscs/api-keys
+$ chmod 700 ~/.config/cscs/api-keys
+$ install -m 600 /dev/null ~/.config/cscs/api-keys/default.env
+$ $EDITOR ~/.config/cscs/api-keys/default.env
+```
+
+```bash title="~/.config/cscs/api-keys/default.env"
+CSCS_CLIENT_ID=<Consumer Key>
+CSCS_CLIENT_SECRET=<Consumer Secret>
+```
+
+### Tailscale auth key
+
+The agent joins your tailnet from inside the job, where nobody can log in through a browser, so it uses an auth key.
+Your own machine uses a browser login instead.
 
 In the [Tailscale admin console](https://login.tailscale.com/admin/settings/keys), create an auth key that is **reusable** and **ephemeral**.
 Save it in a file that only you can read:

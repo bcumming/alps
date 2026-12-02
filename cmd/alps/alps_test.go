@@ -150,7 +150,9 @@ func TestResolveOptions(t *testing.T) {
 		{"--cluster", "daint", "--session", "daint"},
 		{"--cluster", "daint", "--session", "Bad_Name"},
 		{"--cluster", "daint", "--time", "30"},
-		{"--cluster", "-oProxyCommand=x"},
+		{"--cluster", "nope"},
+		{"--cluster", "daint", "--uenv", "a\n#SBATCH --nodes=9"},
+		{"--cluster", "daint", "--uenv", "a", "--view", "b c"},
 	} {
 		if _, err := resolve(bad...); err == nil {
 			t.Errorf("resolve(%q) did not fail", bad)
@@ -256,120 +258,28 @@ func TestAddInclude(t *testing.T) {
 	}
 }
 
-// fakeCluster makes "ssh <host> <command>" run the command on this machine,
-// with a home directory of its own and stand-ins for the Slurm commands. It
-// returns that home directory.
-func fakeCluster(t *testing.T) string {
-	t.Helper()
-	bin := t.TempDir()
-	home := t.TempDir()
-	script := func(name, body string) {
-		if err := os.WriteFile(filepath.Join(bin, name), []byte("#!/bin/sh\n"+body), 0o755); err != nil {
-			t.Fatal(err)
-		}
+func TestUsableTerm(t *testing.T) {
+	dir := t.TempDir()
+	for _, file := range []string{"x/xterm-256color", "73/screen"} {
+		path := filepath.Join(dir, file)
+		os.MkdirAll(filepath.Dir(path), 0o755)
+		os.WriteFile(path, nil, 0o644)
 	}
-	// ssh -T -- <host> <command>: the login shell runs the command.
-	script("ssh", `[ "$1" = -T ] && [ "$2" = -- ] || exit 97
-echo "motd: welcome"
-exec /bin/sh -c "$4"
-`)
-	script("sbatch", `printf '%s\n' "$@" > "$HOME/sbatch.args"
-[ -f "$HOME/sbatch.fail" ] && { echo "sbatch: error" >&2; exit 1; }
-echo "4242;daint"
-`)
-	script("squeue", `cat "$HOME/squeue.out" 2>/dev/null
-`)
-	script("scancel", `echo "$@" > "$HOME/scancel.args"
-`)
-	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
-	t.Setenv("HOME", home)
-	return home
-}
-
-func TestRemote(t *testing.T) {
-	home := fakeCluster(t)
-	ctx := context.Background()
-	r := remote{host: "daint"}
-
-	machine, sum, err := r.probe(ctx)
-	if err != nil || machine == "" || sum != "" {
-		t.Fatalf("probe before install: %q %q %v", machine, sum, err)
-	}
-
-	// Install a build, and see its checksum on the next probe.
-	build := filepath.Join(t.TempDir(), "alps")
-	os.WriteFile(build, []byte("agent build"), 0o755)
-	if err := r.install(ctx, build); err != nil {
-		t.Fatal(err)
-	}
-	want, _ := fileSHA256(build)
-	if _, sum, _ = r.probe(ctx); sum != want {
-		t.Errorf("checksum after install = %q, want %q", sum, want)
-	}
-	installed := filepath.Join(home, ".local/share/alps/alps-"+machine)
-	if info, err := os.Stat(installed); err != nil || info.Mode().Perm() != 0o755 {
-		t.Errorf("installed build: %v %v", info, err)
-	}
-
-	// Submit: the session file arrives private, and sbatch gets the options.
-	job, err := r.submit(ctx, jobOptions{
-		name: "test", minutes: 30, partition: "debug", account: "csstaff",
-		uenv: "prgenv-gnu/25.6:v2", view: "default",
-	}, []byte(`{"auth_key":"secret"}`))
-	if err != nil || job != "4242" {
-		t.Fatalf("submit = %q, %v", job, err)
-	}
-	dir := filepath.Join(home, ".local/state/alps/sessions/test")
-	agentFile := filepath.Join(dir, "agent.json")
-	if data, _ := os.ReadFile(agentFile); string(data) != `{"auth_key":"secret"}` {
-		t.Errorf("agent.json = %q", data)
-	}
-	if info, _ := os.Stat(agentFile); info.Mode().Perm() != 0o600 {
-		t.Errorf("agent.json mode = %o", info.Mode().Perm())
-	}
-	args, _ := os.ReadFile(filepath.Join(home, "sbatch.args"))
-	for _, want := range []string{
-		"--parsable\n", "--job-name=alps-test\n", "--time=30\n", "--partition=debug\n",
-		"--account=csstaff\n", "--uenv=prgenv-gnu/25.6:v2\n", "--view=default\n",
-		"--output=" + dir + "/job-%j.out\n",
-		"exec " + installed + " agent --session " + agentFile + "\n",
+	dirs := []string{"/nonexistent", dir}
+	for term, want := range map[string]string{
+		"xterm-256color":   "xterm-256color",
+		"screen":           "screen",
+		"xterm-ghostty":    "xterm-256color",
+		"":                 "xterm-256color",
+		"../x/xterm-color": "xterm-256color",
 	} {
-		if !strings.Contains(string(args), want) {
-			t.Errorf("sbatch arguments lack %q:\n%s", want, args)
+		if got := usableTerm(term, dirs); got != want {
+			t.Errorf("usableTerm(%q) = %q, want %q", term, got, want)
 		}
 	}
-	if strings.Contains(string(args), "secret") {
-		t.Error("the auth key is on the sbatch command line")
-	}
-
-	// Job state.
-	os.WriteFile(filepath.Join(home, "squeue.out"), []byte("PENDING\n"), 0o600)
-	if state, err := r.jobState(ctx, job); err != nil || state != "PENDING" {
-		t.Errorf("jobState = %q, %v", state, err)
-	}
-	os.Remove(filepath.Join(home, "squeue.out"))
-	if state, err := r.jobState(ctx, job); err != nil || state != "" {
-		t.Errorf("jobState of a finished job = %q, %v", state, err)
-	}
-
-	// Cancel removes the session's files.
-	if err := r.cancel(ctx, "test", job); err != nil {
-		t.Fatal(err)
-	}
-	if got, _ := os.ReadFile(filepath.Join(home, "scancel.args")); strings.TrimSpace(string(got)) != "4242" {
-		t.Errorf("scancel arguments = %q", got)
-	}
-	if _, err := os.Stat(dir); !os.IsNotExist(err) {
-		t.Error("the session directory is still on the cluster")
-	}
-
-	// A failed submission leaves no session file, with its auth key, behind.
-	os.WriteFile(filepath.Join(home, "sbatch.fail"), nil, 0o600)
-	if _, err := r.submit(ctx, jobOptions{name: "test", minutes: 30, partition: "debug"}, []byte("secret")); err == nil {
-		t.Error("submit did not fail")
-	}
-	if _, err := os.Stat(agentFile); !os.IsNotExist(err) {
-		t.Error("agent.json was left behind after a failed submission")
+	// Without a terminfo database there is nothing better than the original.
+	if got := usableTerm("xterm-ghostty", nil); got != "xterm-ghostty" {
+		t.Errorf("without a database: %q", got)
 	}
 }
 

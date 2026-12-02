@@ -27,6 +27,11 @@ func sshConfigPath() string { return filepath.Join(stateDir(), "ssh_config") }
 // sshSetting is one ssh option of a session, as a keyword and its value.
 type sshSetting struct{ key, value string }
 
+// shQuote quotes s as one word for a POSIX shell.
+func shQuote(s string) string {
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+}
+
 // sshQuote quotes a file name for an ssh configuration value.
 func sshQuote(path string) string { return `"` + path + `"` }
 

@@ -14,12 +14,13 @@ $ alps ssh test
 `alps connect` submits a Slurm job that runs a small ssh server (the *agent*)
 on the compute node. The agent and your machine both join your private
 [Tailscale](https://tailscale.com) network (a *tailnet*) and talk to each
-other there. The login node is used only to submit the job, so a session
-survives a closed laptop or a change of network, and lasts until the job's
-time limit.
+other there. The job is submitted through
+[FirecREST](https://docs.cscs.ch/access/firecrest/), the HTTP API of CSCS, so you
+do not need ssh access to the cluster. A session survives a closed laptop or a
+change of network, and lasts until the job's time limit.
 
-Status: the commands below are implemented and pass the local tests. They have
-not yet been run end to end against a cluster.
+Status: tested end to end on Daint only. Use one connection at a time: a second
+`alps ssh`, `scp` or `alps connect` while one is open can freeze both.
 
 ## Build
 
@@ -49,11 +50,27 @@ Put `alps` in your `PATH`, or run it as `./bin/alps`.
 You need the `ssh` program on your machine, and a Tailscale account. Tailscale
 itself does not have to be installed, on your machine or on the cluster.
 
-1. **Cluster access.** `ssh <cluster>` must work for each cluster you use, for
-   example `ssh daint`. `alps` runs that command to submit jobs, so your own
-   ssh configuration (jump host, signed key) applies.
-2. **Auth key for jobs.** In the Tailscale admin console, create an auth key
-   that is *reusable* and *ephemeral*. Save it in a file only you can read:
+1. **CSCS API keys.** Create an application in the
+   [CSCS Developer Portal](https://developer.cscs.ch), subscribe it to FirecREST
+   version 2 of the platforms you use (HPC: daint, eiger; ML: clariden; C&W:
+   santis), and generate its keys. Save them in a file only you can read:
+
+   ```
+   mkdir -p ~/.config/cscs/api-keys
+   chmod 700 ~/.config/cscs/api-keys
+   install -m 600 /dev/null ~/.config/cscs/api-keys/default.env
+   $EDITOR ~/.config/cscs/api-keys/default.env
+   ```
+
+   ```
+   CSCS_CLIENT_ID=<Consumer Key>
+   CSCS_CLIENT_SECRET=<Consumer Secret>
+   ```
+2. **Auth key for jobs.** The agent joins your tailnet from inside the job, where
+   nobody can log in through a browser, so it uses an auth key. In the
+   [Tailscale admin console](https://login.tailscale.com/admin/settings/keys),
+   create one that is *reusable* and *ephemeral*. Save it in a file only you can
+   read:
 
    ```
    mkdir -p ~/.config/alps
@@ -79,10 +96,10 @@ Ctrl-C while it waits cancels the job.
 
 | Option | Meaning | Default |
 |---|---|---|
-| `--cluster`, `-c` | cluster to start the session on | required |
+| `--cluster`, `-c` | `daint`, `eiger`, `clariden` or `santis` | required |
 | `--time`, `-t` | time limit: `10m`, `3h`, `1h30m`, `2d` | `30m` |
 | `--partition`, `-p` | Slurm partition | `normal` |
-| `--account`, `-A` | Slurm account to charge | your default account |
+| `--account`, `-A` | Slurm account to charge | your primary project |
 | `--session`, `-s` | name of the session | see below |
 | `--uenv` | uenv to start in the session | none |
 | `--view` | uenv view; needs `--uenv` | none |
@@ -117,7 +134,8 @@ alps ssh daint-debug
 ```
 
 An option on the command line wins over the value in the file. The file can
-also set `auth-key-file:` at the top level.
+also set `auth-key-file:` and `api-keys:` (the name of the API key file, if it is
+not `default`) at the top level.
 
 ### Use a session
 
@@ -181,6 +199,7 @@ On your machine:
 |---|---|
 | `~/.config/alps/sessions.yaml` | named configurations |
 | `~/.config/alps/auth-key` | Tailscale auth key for jobs |
+| `~/.config/cscs/api-keys/default.env` | CSCS API keys |
 | `~/.local/state/alps/tsnet/` | this machine's tailnet login |
 | `~/.local/state/alps/sessions/<session>/` | the session's private key, the agent's host key and the job details |
 | `~/.local/state/alps/ssh_config` | ssh entries for the running sessions, used by `alps setup-ssh` |
@@ -196,16 +215,17 @@ On the cluster:
 | `~/.local/state/alps/sessions/<session>/` | the job's output, and `agent.json` until the agent reads and deletes it |
 
 `agent.json` holds the auth key and the session's keys. It is readable only by
-you, is sent over the ssh connection and never appears on a command line.
+you, is uploaded through FirecREST and is never part of the job script.
 
 ## Troubleshooting
 
 - **`connect` reports that the job ended before its agent joined the
-  tailnet.** Read the job's output on the cluster:
-  `~/.local/state/alps/sessions/<session>/job-<id>.out`. An expired auth key
-  is a likely cause.
+  tailnet.** The message includes the end of the job's output. An expired auth
+  key is a likely cause.
+- **`connect` reports that the application is not subscribed.** Each platform
+  has its own FirecREST: subscribe your application to the one for the cluster
+  in the [Developer Portal](https://developer.cscs.ch).
 - **`alps ssh` waits, then reports that no node came online.** The job has
-  probably ended. Check with `squeue` on the cluster, then remove the session
-  with `alps stop --local <session>`.
+  probably ended. Remove the session with `alps stop <session>`.
 - **More detail.** `alps connect --verbose` and `alps proxy --verbose
   <session>` print the tailnet library's log.
