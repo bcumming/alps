@@ -21,6 +21,13 @@ change of network, and lasts until the job's time limit.
 
 Status: tested on Daint, and with short sessions on Eiger and Clariden.
 
+## Install
+
+Download the program for your machine from the
+[releases](https://github.com/bcumming/alps/releases), as the
+[quick start](https://bcumming.github.io/alps/quickstart/#install) describes, or
+build it.
+
 ## Build
 
 You need Go 1.27.4 or later, on macOS or Linux.

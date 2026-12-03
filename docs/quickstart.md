@@ -3,7 +3,7 @@
 
 ## Requirements
 
-* macOS or Linux, with `ssh` and [Go](https://go.dev/dl/) 1.27.4 or later.
+* macOS on Apple silicon, or Linux, with `ssh`.
 * A CSCS account with access to Daint, Eiger, Clariden or Santis.
 * A [Tailscale](https://tailscale.com) account.
   Tailscale does not have to be installed, on your machine or on the cluster.
@@ -11,18 +11,47 @@
 [](){#ref-quickstart-install}
 ## Install
 
-There are no releases yet: build from source.
+`alps` is one file.
+Download it to a directory in your `PATH`, such as `~/.local/bin`:
 
-```console
-$ git clone https://github.com/bcumming/alps.git
-$ cd alps
-$ make
-$ ./bin/alps --version
-alps 0.1.0-dev
-```
+=== "macOS (Apple silicon)"
 
-`bin/alps` is all you need: copy it to a directory in your `PATH`, such as `~/.local/bin`.
-It contains the [agents][ref-design-agent] for the clusters, and `alps connect` copies the right one to the cluster when it is needed.
+    ```console
+    $ mkdir -p ~/.local/bin
+    $ curl -fL https://github.com/bcumming/alps/releases/latest/download/alps-macos-arm64.tar.gz | tar -xz -C ~/.local/bin alps
+    ```
+
+    macOS blocks the program if you download it with a browser instead, because it is not signed by a registered developer.
+
+=== "Linux (x86-64)"
+
+    ```console
+    $ mkdir -p ~/.local/bin
+    $ curl -fL https://github.com/bcumming/alps/releases/latest/download/alps-linux-x86_64.tar.gz | tar -xz -C ~/.local/bin alps
+    ```
+
+=== "Linux (arm64)"
+
+    ```console
+    $ mkdir -p ~/.local/bin
+    $ curl -fL https://github.com/bcumming/alps/releases/latest/download/alps-linux-arm64.tar.gz | tar -xz -C ~/.local/bin alps
+    ```
+
+=== "From source"
+
+    This needs [Go](https://go.dev/dl/) 1.27.4 or later.
+
+    ```console
+    $ git clone https://github.com/bcumming/alps.git
+    $ cd alps
+    $ make
+    $ cp bin/alps ~/.local/bin
+    ```
+
+`alps --version` prints the version.
+
+The file contains the [agents][ref-design-agent] for the clusters, and `alps connect` copies the right one to the cluster when it is needed.
+The [releases](https://github.com/bcumming/alps/releases) also have checksums.
 
 [](){#ref-quickstart-setup}
 ## Set up
