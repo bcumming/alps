@@ -23,26 +23,18 @@ Status: tested on Daint, and with short sessions on Eiger and Clariden.
 
 ## Build
 
-You need Go 1.27.4 or later.
+You need Go 1.27.4 or later, on macOS or Linux.
 
 ```
-# the program for your machine
-go build -o bin/alps ./cmd/alps
-
-# the agent for the clusters
-GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go build -o bin/alps-linux-arm64 ./cmd/alps   # daint, santis, clariden
-GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -o bin/alps-linux-amd64 ./cmd/alps   # eiger
-
-# tests
-go test ./...
+make
 ```
 
-Keep the `alps-linux-<arch>` files in the same directory as `alps`.
-`alps connect` finds the right one there and copies it to the cluster when the
-cluster has none, or has a different build. You only need the builds for the
-clusters you use.
+This builds one file, `bin/alps`. Copy it to a directory in your `PATH`, or run it
+as `./bin/alps`. It contains the agents for the clusters (arm64 for daint, santis
+and clariden, amd64 for eiger). `alps connect` copies the right one to the cluster
+when the cluster has none, or has a different build.
 
-Put `alps` in your `PATH`, or run it as `./bin/alps`.
+`make test` runs the tests.
 
 ## Set up (once)
 

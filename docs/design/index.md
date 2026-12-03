@@ -42,4 +42,4 @@ The rest of this section:
 * [FirecREST][ref-design-firecrest]: how its errors are handled.
 * [Containers][ref-design-container]: how a session runs in a container.
 * [Security][ref-design-security]: keys and secrets.
-* [Build and release][ref-design-build]: how the agents get into the client, and how to make a release.
+* [Build][ref-design-build]: how the agents get into the client.
