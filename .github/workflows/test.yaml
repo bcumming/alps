@@ -25,6 +25,6 @@ jobs:
         run: test -z "$(gofmt -l .)" || { gofmt -d .; exit 1; }
       - run: go vet ./...
       - run: go test -race ./...
-      - run: make
+      - run: make release
       - name: the agents in the program
         run: go test -tags agents -run TestAgentFiles ./cmd/alps
