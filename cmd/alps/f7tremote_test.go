@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -137,12 +138,12 @@ func (f *fakeFirecrest) serve(w http.ResponseWriter, r *http.Request) {
 		reply(200, obj{"user": obj{"name": "alice", "id": "1000"}, "groups": []obj{
 			{"name": "other", "id": "1", "default": false}, {"name": "g123", "id": "2", "default": true}}})
 	case "GET /filesystem/daint/ops/checksum":
-		file, err := readAgentBuild(path)
+		data, err := os.ReadFile(path)
 		if err != nil {
 			result(0, nil, err)
 			return
 		}
-		reply(200, obj{"output": obj{"algorithm": "SHA256", "checksum": file.sum}})
+		reply(200, obj{"output": obj{"algorithm": "SHA256", "checksum": fmt.Sprintf("%x", sha256.Sum256(data))}})
 	case "GET /filesystem/daint/ops/tail":
 		data, err := os.ReadFile(path)
 		result(200, obj{"output": obj{"content": string(data)}}, err)

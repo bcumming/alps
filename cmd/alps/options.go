@@ -154,7 +154,7 @@ func connectFlags() *flags {
 	fs.StringP("account", "A", "", "Slurm account to charge (default: your primary project)")
 	fs.StringP("auth-key-file", "k", "", "file with the tailnet auth key for the job (default: 'auth-key-file' in the configuration, or "+files().authKey()+")")
 	fs.String("client-auth-key-file", "", "join this machine to the tailnet with this auth key instead of a browser login")
-	fs.String("agent-binary", "", "agent build to copy to the cluster (default: found beside this program)")
+	fs.String("agent-binary", "", "agent build to copy to the cluster (default: the one in this program)")
 	fs.DurationP("wait", "w", 0, "give up, and cancel the job, if the session has not started after this long (default: wait until it starts)")
 	return fs
 }

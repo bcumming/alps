@@ -1,0 +1,35 @@
+name: release
+
+# A tag such as v0.1.0 makes a release. It has to match the file VERSION.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: check the version
+        run: |
+          version=$(cat VERSION)
+          if [ "$GITHUB_REF_NAME" != "v$version" ]; then
+              echo "the tag is $GITHUB_REF_NAME, and the file VERSION has $version" >&2
+              exit 1
+          fi
+          case "$version" in
+              *-dev) echo "$version is not a version to release" >&2; exit 1 ;;
+          esac
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - run: go test ./...
+      - run: make release
+      - run: go test -tags agents -run TestAgentFiles ./cmd/alps
+      - name: publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" --verify-tag --title "alps $(cat VERSION)" --generate-notes dist/*.tar.gz dist/SHA256SUMS

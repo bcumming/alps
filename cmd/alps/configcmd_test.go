@@ -102,7 +102,7 @@ func TestPlacesJSON(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := strings.Join(slices.Sorted(maps.Keys(out.Files)), " ")
-	if want := "agent_amd64 agent_arm64 api_keys auth_key config sessions ssh_config tailnet_lock tailnet_log tailnet_login tailnet_socket user_ssh_config"; got != want {
+	if want := "api_keys auth_key config sessions ssh_config tailnet_lock tailnet_log tailnet_login tailnet_socket user_ssh_config"; got != want {
 		t.Errorf("keys: %s, want %s", got, want)
 	}
 	for key, want := range map[string]map[string]any{

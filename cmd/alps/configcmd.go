@@ -4,9 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
-	"maps"
 	"os"
-	"slices"
 	"strings"
 )
 
@@ -98,20 +96,6 @@ func places(cfg userConfig, cfgErr error) []placeGroup {
 		ssh.note = "does not include the sessions: see 'alps setup-ssh'"
 	}
 
-	agents := placeGroup{title: "agent builds, to copy to the clusters"}
-	byArch := map[string][]string{}
-	for _, name := range slices.Sorted(maps.Keys(clusters)) {
-		byArch[clusters[name].arch] = append(byArch[clusters[name].arch], name)
-	}
-	for _, arch := range slices.Sorted(maps.Keys(byArch)) {
-		key, what := "agent_"+arch, "for "+strings.Join(byArch[arch], ", ")
-		if path, err := agentBuildPath(arch); err != nil {
-			agents.places = append(agents.places, place{key: key, what: what, note: err.Error()})
-		} else {
-			agents.places = append(agents.places, newPlace(key, what, path, "build it with 'make server'"))
-		}
-	}
-
 	return []placeGroup{
 		{"configuration", []place{config, authKey, apiKeys, ssh}},
 		{"state", []place{
@@ -122,7 +106,6 @@ func places(cfg userConfig, cfgErr error) []placeGroup {
 			newPlace("tailnet_socket", "socket of 'alps tailnet'", l.tailnetSocket(), "not running"),
 			newPlace("tailnet_lock", "lock of 'alps tailnet'", l.tailnetLock(), "not started yet"),
 		}},
-		agents,
 	}
 }
 

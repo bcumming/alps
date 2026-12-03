@@ -51,7 +51,7 @@ The session keeps running until the job's time limit.
 | `--wait`, `-w` | cancel the job if the session has not started after this long, such as `10m`; includes the download of an image | wait until it starts |
 | `--auth-key-file`, `-k` | file with the auth key for the job | `~/.config/alps/auth-key` |
 | `--client-auth-key-file` | join your machine to the tailnet with this auth key instead of a browser login | browser login |
-| `--agent-binary` | agent build to copy to the cluster | found beside `alps` |
+| `--agent-binary` | agent build to copy to the cluster | the one in `alps` |
 
 Without `--session`, the name is that of the configuration, or a generated one such as `daint-3f9a`.
 A name is made of lower-case letters, digits and `-`, at most 50 characters.

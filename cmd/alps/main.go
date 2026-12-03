@@ -10,6 +10,8 @@ import (
 	"strings"
 
 	"github.com/spf13/pflag"
+
+	"alps"
 )
 
 // command is one of the commands of alps.
@@ -48,7 +50,7 @@ func usage() string {
 	}
 	return "usage: alps <command> [flags]\n\non your machine:\n" + own.String() +
 		"\nused by alps itself:\n" + internal.String() +
-		"\nrun 'alps <command> --help' for the flags of a command.\n"
+		"\nrun 'alps <command> --help' for the flags of a command,\nand 'alps --version' for the version of alps.\n"
 }
 
 // exitError is an error that ends the program with a status other than 1.
@@ -124,6 +126,9 @@ func runCommand(name string, args []string) error {
 	switch name {
 	case "-h", "--help", "help":
 		fmt.Print(usage())
+		return nil
+	case "--version":
+		fmt.Println("alps " + alps.Version())
 		return nil
 	case "agent":
 		// It keeps no files in the home directory.

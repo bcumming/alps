@@ -114,7 +114,7 @@ It goes through object storage and a second Slurm job, which has to wait in a qu
 !!! note "Possible improvement: download the agent"
     The parts are a workaround for the upload limit.
     The job could instead download the agent from the web, for example from a release page or an Artifactory server, and check it against the SHA-256 that the client puts in the job script.
-    The client would then upload only `agent.json`, and users would not need the agent builds on their own machine.
+    The client would then upload only `agent.json`, and would not have to contain the agents.
     This needs a place where every version of the agent is published, and access to it from the compute nodes.
 
 ## Clusters

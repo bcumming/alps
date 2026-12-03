@@ -1,0 +1,36 @@
+#!/bin/sh
+# Prints the licences of the software that the released programs contain
+# besides alps: the Go standard library, and the modules used on any target.
+set -eu
+cd "$(dirname "$0")"
+
+show() { # title, files
+    printf '%s\n%s\n\n' "================================================================================" "$1"
+    shift
+    for file; do
+        cat "$file"
+        echo
+    done
+}
+
+goroot=$(go env GOROOT)
+golicense=$goroot/LICENSE
+[ -f "$golicense" ] || golicense=$goroot/../LICENSE # Homebrew
+show "Go standard library" "$golicense"
+
+list() { # GOOS, GOARCH
+    GOOS=$1 GOARCH=$2 CGO_ENABLED=0 go list -deps \
+        -f '{{with .Module}}{{if not .Main}}{{.Path}} {{.Version}} {{.Dir}}{{end}}{{end}}' ./cmd/alps
+}
+modules=$(list darwin arm64 && list linux arm64 && list linux amd64)
+
+echo "$modules" | sort -u | while read -r path version dir; do
+    # Some modules contain code from elsewhere, with a licence in its directory.
+    files=$(find "$dir" -type f \( -name 'LICEN[CS]E*' -o -name 'COPYING*' -o -name 'NOTICE*' \) ! -name '*.go' | sort)
+    if [ -z "$files" ]; then
+        echo "licenses: no licence found for $path" >&2
+        exit 1
+    fi
+    # The names have no spaces: they are in the module cache.
+    show "$path $version" $files
+done

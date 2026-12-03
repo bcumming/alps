@@ -23,6 +23,7 @@ nav = [
     {"FirecREST" = "design/firecrest.md"},
     {"Containers" = "design/container.md"},
     {"Security" = "design/security.md"},
+    {"Build and release" = "design/build.md"},
   ]},
   {"Experiments" = [
     "experiments/index.md",

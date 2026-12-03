@@ -102,7 +102,7 @@ func (r *sshRemote) submit(ctx context.Context, job jobSpec, agent *agentBuild, 
 	if agent != nil {
 		progress("copying the agent to %s", r.host)
 		script := `bin="` + agentPath(sshHome, r.arch) + `"` + "\n" + agent.installScript("", "$$")
-		if _, err := r.run(ctx, script, bytes.NewReader(agent.compressed())); err != nil {
+		if _, err := r.run(ctx, script, bytes.NewReader(agent.compressed)); err != nil {
 			return "", err
 		}
 	}

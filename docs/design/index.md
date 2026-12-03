@@ -3,7 +3,7 @@
 
 `alps` is one program.
 On your machine it is the *client*; in the job it runs as `alps agent`, the *agent*.
-The agent builds `alps-linux-<arch>` are the same source compiled for the clusters.
+The agents are the same source compiled for the compute nodes, and the client [contains them][ref-design-build].
 
 ```mermaid
 flowchart LR
@@ -42,15 +42,4 @@ The rest of this section:
 * [FirecREST][ref-design-firecrest]: how its errors are handled.
 * [Containers][ref-design-container]: how a session runs in a container.
 * [Security][ref-design-security]: keys and secrets.
-
-[](){#ref-design-optimizations}
-## Optimizations
-
-**Stripped programs.**
-The makefile builds with `-ldflags="-s -w"`, which leaves out the symbol table and debug info.
-This makes each program about a third smaller: the macOS arm64 client goes from 32.6 MB to 21.6 MB.
-The agent is also quicker to copy to a cluster, and needs fewer [parts][ref-design-agent-install].
-Most of what remains is the Tailscale node built into the program.
-
-Stack traces from a panic are not affected, but a debugger such as `delve` needs the debug info.
-To build with it, run `make ldflags=`.
+* [Build and release][ref-design-build]: how the agents get into the client, and how to make a release.

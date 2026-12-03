@@ -255,3 +255,7 @@ you, is sent through FirecREST or ssh and is never part of the job script.
   tailnet`, which exits when it is not used. Its log is in
   `~/.local/state/alps/tailnet.log`. For the tailnet library's log, run `alps
   tailnet --stop`, and then `alps tailnet --verbose` in a terminal of its own.
+
+## License
+
+BSD 3-Clause: see [LICENSE](LICENSE).

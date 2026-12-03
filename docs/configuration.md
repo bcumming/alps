@@ -49,7 +49,7 @@ $ alps config --json | jq -r .files.auth_key.path
 /home/alice/.config/alps/auth-key
 ```
 
-The names under `files` are `config`, `auth_key`, `api_keys`, `user_ssh_config`, `tailnet_login`, `sessions`, `ssh_config`, `tailnet_log`, `tailnet_socket`, `tailnet_lock`, `agent_arm64` and `agent_amd64`.
+The names under `files` are `config`, `auth_key`, `api_keys`, `user_ssh_config`, `tailnet_login`, `sessions`, `ssh_config`, `tailnet_log`, `tailnet_socket` and `tailnet_lock`.
 `path` is `null` if there is no file, such as for API keys from the environment, or if a mistake in the configuration file makes it impossible to know.
 `note` is text for people: what is missing or wrong.
 Later versions can add names and fields.

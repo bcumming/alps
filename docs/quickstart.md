@@ -11,24 +11,18 @@
 [](){#ref-quickstart-install}
 ## Install
 
-There are no released binaries yet: build from source.
+There are no releases yet: build from source.
 
 ```console
 $ git clone https://github.com/bcumming/alps.git
 $ cd alps
 $ make
+$ ./bin/alps --version
+alps 0.1.0-dev
 ```
 
-This builds three files in `bin/`:
-
-| File | What it is |
-|---|---|
-| `alps` | the program you run on your machine |
-| `alps-linux-arm64` | the [agent][ref-design-agent] for Daint, Santis and Clariden |
-| `alps-linux-amd64` | the agent for Eiger |
-
-Put `alps` in your `PATH`, or run it as `./bin/alps`.
-Keep the agent files in the same directory as `alps`: `alps connect` copies the right one to the cluster when it is needed.
+`bin/alps` is all you need: copy it to a directory in your `PATH`, such as `~/.local/bin`.
+It contains the [agents][ref-design-agent] for the clusters, and `alps connect` copies the right one to the cluster when it is needed.
 
 [](){#ref-quickstart-setup}
 ## Set up

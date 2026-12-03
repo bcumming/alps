@@ -200,7 +200,13 @@ func TestSSHInstallInterrupted(t *testing.T) {
 	installed := filepath.Join(home, ".local/share/alps/alps-aarch64")
 	os.MkdirAll(filepath.Dir(installed), 0o755)
 	os.WriteFile(installed, []byte("old"), 0o755)
-	agent := &agentBuild{data: []byte("new build"), sum: "0000"} // does not match, as if cut short
+	build := filepath.Join(t.TempDir(), "agent")
+	os.WriteFile(build, []byte("new build"), 0o600)
+	agent, err := readAgentBuild(build)
+	if err != nil {
+		t.Fatal(err)
+	}
+	agent.sum = "0000" // does not match, as if cut short
 	if _, err := r.submit(context.Background(), testJob, agent, nil); err == nil {
 		t.Error("submit did not fail")
 	}

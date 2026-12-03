@@ -227,7 +227,7 @@ func (r *f7tRemote) submitJob(ctx context.Context, job firecrest.JobDescription)
 // uploadAgent uploads an agent build, compressed and in parts that are small
 // enough for a direct upload.
 func (r *f7tRemote) uploadAgent(ctx context.Context, dir string, agent *agentBuild) error {
-	parts := slices.Collect(slices.Chunk(agent.compressed(), firecrest.MaxUpload))
+	parts := slices.Collect(slices.Chunk(agent.compressed, firecrest.MaxUpload))
 	for i, part := range parts {
 		progress("copying the agent to %s (%d of %d)", r.host, i+1, len(parts))
 		if err := r.steps.Upload(ctx, dir, fmt.Sprintf("%s%02d", agent.partPrefix(), i), part); err != nil {

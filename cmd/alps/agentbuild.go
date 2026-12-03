@@ -6,35 +6,53 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
+	"io"
+	"io/fs"
 	"os"
-	"path/filepath"
-	"runtime"
 )
 
 // agentBuild is an agent build to install. It holds the content and not the
-// path: the file can be rebuilt while 'alps connect' waits for a login, and
-// would then not match the checksum.
+// path: a file can be rebuilt while 'alps connect' waits for a login, and would
+// then not match the checksum.
 type agentBuild struct {
-	data []byte
-	sum  string // SHA-256
+	compressed []byte // with gzip
+	sum        string // SHA-256 of the program, not compressed
 }
 
+// includedAgent returns the agent build for linux/<arch> that this program
+// contains. files is agentFiles, which is empty without the build tag 'agents'.
+func includedAgent(files fs.FS, arch string) (*agentBuild, error) {
+	compressed, err := fs.ReadFile(files, "agents/alps-linux-"+arch+".gz")
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, errors.New("this alps was built without the agents for the clusters: build it with 'make', or give an agent with --agent-binary")
+	} else if err != nil {
+		return nil, err
+	}
+	z, err := gzip.NewReader(bytes.NewReader(compressed))
+	if err != nil {
+		return nil, err
+	}
+	hash := sha256.New()
+	if _, err := io.Copy(hash, z); err != nil {
+		return nil, err
+	}
+	return &agentBuild{compressed, hex.EncodeToString(hash.Sum(nil))}, nil
+}
+
+// readAgentBuild returns the agent build in a file, which is not compressed.
 func readAgentBuild(path string) (*agentBuild, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return nil, err
 	}
-	sum := sha256.Sum256(data)
-	return &agentBuild{data: data, sum: hex.EncodeToString(sum[:])}, nil
-}
-
-func (a *agentBuild) compressed() []byte {
 	var b bytes.Buffer
-	z, _ := gzip.NewWriterLevel(&b, gzip.BestCompression)
-	z.Write(a.data) // writing to a buffer does not fail
+	z := gzip.NewWriter(&b)
+	z.Write(data) // writing to a buffer does not fail
 	z.Close()
-	return b.Bytes()
+	sum := sha256.Sum256(data)
+	return &agentBuild{b.Bytes(), hex.EncodeToString(sum[:])}, nil
 }
 
 // installScript is shell text that installs a compressed agent build as $bin.
@@ -58,42 +76,16 @@ chmod 755 "$new" && mv "$new" "$bin" || exit 1
 // with parts that an earlier session left.
 func (a *agentBuild) partPrefix() string { return "agent-" + a.sum + ".gz." }
 
-// agentBuildPath is where the agent build for linux/<arch> is on this machine:
-// this program itself if it is one, otherwise alps-linux-<arch> beside it.
-func agentBuildPath(arch string) (string, error) {
-	self, err := os.Executable()
-	if err != nil {
-		return "", err
-	}
-	if runtime.GOOS == "linux" && runtime.GOARCH == arch {
-		return self, nil
-	}
-	return filepath.Join(filepath.Dir(self), "alps-linux-"+arch), nil
-}
-
-// findAgentBuild is agentBuildPath, and fails if there is no such file.
-func findAgentBuild(arch string) (string, error) {
-	path, err := agentBuildPath(arch)
-	if err != nil {
-		return "", err
-	}
-	if _, err := os.Stat(path); err != nil {
-		return "", fmt.Errorf("the cluster needs the agent build for linux/%s, and %s does not exist; build it with 'make server', "+
-			"or give its location with --agent-binary", arch, path)
-	}
-	return path, nil
-}
-
 // agentToInstall returns the agent build to copy to the cluster, or nil if the
-// cluster has it already. path is the build, or "" to find it.
+// cluster has it already. path is the build, or "" for the one in this program.
 func agentToInstall(ctx context.Context, r remote, arch, path string) (*agentBuild, error) {
+	var agent *agentBuild
+	var err error
 	if path == "" {
-		var err error
-		if path, err = findAgentBuild(arch); err != nil {
-			return nil, err
-		}
+		agent, err = includedAgent(agentFiles, arch)
+	} else {
+		agent, err = readAgentBuild(path)
 	}
-	agent, err := readAgentBuild(path)
 	if err != nil {
 		return nil, err
 	}
